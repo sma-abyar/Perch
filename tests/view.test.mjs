@@ -37,10 +37,10 @@ function fakeUi() {
     return ui;
 }
 
-function fakeView() {
+function fakeView(opts = {}) {
     return {
         dark: true,
-        reducedMotion: false,
+        reducedMotion: opts.reducedMotion === true,
         Memo(key, version, build) {
             return build();
         },
@@ -332,6 +332,49 @@ test("picker shows search field, pinned count, disabled pin at limit and load mo
     assert.equal(fields[0].props.placeholder, "Search sessions");
     const pinButtons = actionNodes(tree, "Pin");
     assert.ok(pinButtons.every((b) => b.props.disabled === true), "pin disabled at limit");
+});
+
+test("animations are smooth by default and suppressed under reduced motion", () => {
+    let s = D.createInitialState(NOW);
+    s = D.reduce(s, { type: "SNAPSHOT_BEGIN", generation: 1, seq: 1, now: NOW });
+    s = D.reduce(s, { type: "SNAPSHOT_APPLY", seq: 1, now: NOW, sessions: [rawSession("run1", "C:\\A", { title: "Running", busy: NOW - 5000 }), rawSession("idle", "C:\\B", { title: "Idle" })], permissions: [], forms: [], openKeys: [D.sessionKey("local", "C:\\B", "idle")], degraded: [] });
+    s = D.reduce(s, { type: "SNAPSHOT_DONE", seq: 1, now: NOW, streamUp: true });
+    const { view } = makeView();
+    const { actions } = fakeActions();
+    let tree = view.render(fakeView({ reducedMotion: false }), modelFor(s), actions, { width: 376, height: 320 });
+    const nodes = allNodes(tree);
+    const root = nodes[0];
+    assert.match(String(root.props.enter || ""), /fade/);
+    assert.equal(root.props.layout, true);
+    const row = nodes.find((n) => n.type === "row" && n.props.role === "button" && /A\. Running/.test(String(n.props.label)));
+    assert.ok(row);
+    assert.equal(row.props.layout, true);
+    assert.match(String(row.props.enter || ""), /slide-up/);
+    assert.ok(row.props.pressScale > 0 && row.props.pressScale < 1);
+    assert.ok(row.props.bounce > 0 && row.props.bounce < 1);
+    assert.equal(row.props.hoverTransition, 0.16);
+    const spin = nodes.find((n) => n.type === "box" && n.props.loop === "spin:2.4");
+    assert.ok(spin, "running glyph has a gentle spin loop");
+    const btn = findButton(tree, "Compact overview");
+    assert.ok(btn.props.pressScale > 0 && btn.props.pressScale < 1);
+    assert.ok(btn.props.bounce > 0);
+    assert.equal(btn.props.hoverTransition, 0.16);
+    // run detail has loader and slide-up body when motion is allowed
+    s = D.reduce(s, { type: "OPEN_SESSION", key: D.sessionKey("local", "C:\\A", "run1"), now: NOW });
+    tree = view.render(fakeView({ reducedMotion: false }), modelFor(s), actions, { width: 376, height: 320 });
+    assert.ok(allNodes(tree).some((n) => n.type === "loader"));
+    assert.ok(allNodes(tree).some((n) => n.type === "col" && n.props.key === "run-body" && /slide-up/.test(String(n.props.enter || ""))));
+    // reduced motion: no enter/exit/loop/pressScale/loader animations
+    tree = view.render(fakeView({ reducedMotion: true }), modelFor(s), actions, { width: 376, height: 320 });
+    const reducedNodes = allNodes(tree);
+    assert.equal(reducedNodes[0].props.layout, false);
+    assert.equal(reducedNodes[0].props.enter, undefined);
+    assert.ok(!reducedNodes.some((n) => typeof n.props.loop === "string"));
+    assert.ok(!reducedNodes.some((n) => n.type === "loader"));
+    const back = findButton(tree, "Back to overview");
+    assert.equal(back.props.hoverTransition, "instant");
+    assert.equal(back.props.pressScale, undefined);
+    assert.equal(back.props.bounce, undefined);
 });
 
 test("malicious markup and controls stay isolated plain text", () => {

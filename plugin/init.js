@@ -1420,6 +1420,24 @@ module.exports = plugin.defineWindow((ctx) => {
         toggleQuiet() {
             setPreference("quiet", !state.preferences.quiet);
         },
+        toggleFramed() {
+            const next = !state.preferences.framed;
+            const wasOpen = Windows.IsOpen(WINDOW_PRIMARY) || Windows.IsOpen(WINDOW_FRAMED);
+            setPreference("framed", next);
+            if (!wasOpen) Windows.Open(activeWindowId(), windowOptions());
+            try {
+                if (Toast && typeof Toast.Info === "function") {
+                    Toast.Info(
+                        "Perch window",
+                        next
+                            ? "Framed movable window enabled — drag its title bar to move it."
+                            : "Floating overlay enabled — OpenCode manages placement."
+                    );
+                }
+            } catch (error) {
+                // toast unavailable
+            }
+        },
         retry() {
             if (state.demo) return;
             if (!isOwner) {
@@ -1545,6 +1563,12 @@ module.exports = plugin.defineWindow((ctx) => {
         run: () => setPreference("quiet", !state.preferences.quiet),
     });
     ctx.AddCommand({
+        id: "movable",
+        title: "Perch: Toggle framed movable window",
+        description: "Use a framed window with an OS title bar you can drag on screen",
+        run: () => actions.toggleFramed(),
+    });
+    ctx.AddCommand({
         id: "status",
         title: "Perch: Connection status",
         description: "Show local OpenCode connection and coverage status",
@@ -1603,7 +1627,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             {
                                 id: "settings-perch-framed",
                                 title: "Framed movable window",
-                                description: "Use a normal framed window for manual placement when work-area geometry is unavailable.",
+                                description: "Use a normal framed window and drag its title bar to move it on screen (work-area geometry is unavailable through the plugin contract).",
                             },
                             ui.switch({
                                 key: "perch-framed-switch",

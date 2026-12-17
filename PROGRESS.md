@@ -51,14 +51,15 @@ Gaps recorded for M0: no live pending permission/form existed read-only; real re
 
 ### M4 · Window and notifications — complete (automated + real demo)
 
-- Primary/framed window contributions, `Windows.IsOpen` before Open, commands and settings, compact/framed/quiet preferences via stores, ownership lease, lifecycle timer/signal cleanup.
+- Primary/framed window contributions, `Windows.IsOpen` before Open, commands and settings (including `perch.movable` / **Toggle framed movable window**), compact/framed/quiet preferences via stores, ownership lease, lifecycle timer/signal cleanup.
+- Animations use contract 1.21 Rune props only (`enter`/`exit`, `layout`, `hoverTransition`, `pressScale`, `bounce`, `loop`), are gated by `view.ReducedMotion`/`reducedMotion`, and were validated in the real host (including the host rule that `loop` durations are numeric seconds, e.g. `"spin:2.4"`).
 - Notifications aggregate simultaneous pending, once per pending key, once per verified terminal transition, initial history silent, reconnect suppress repeats, quiet suppresses notifications/announcements while badge/App.SetBadge persists; notification click never submits.
 - Real minimize isolated Desktop still left overlay visible; real click interaction, close overlay verified.
-- Work-area geometry unavailable in contract 1.21: host placement only, framed movable fallback for manual placement, stable scrollable height (no resize/reopen on events).
+- Work-area geometry unavailable in contract 1.21: host placement only, framed movable fallback for manual placement, stable scrollable height (no resize/reopen on events). Real host check: `perch.movable` opens `Perch (framed)` with `WS_CAPTION` and a real Win32 title-bar drag moved it exactly `-120,+90` px; the default frameless overlay remains host-placed and not draggable.
 
 ### M5 · Prove the behavior — automated complete, hardware gaps recorded
 
-- `node --test`: 57 tests pass (domain, transport, view, fake-host init scenarios, manifest).
+- `node --test`: 59 tests pass (domain, transport, view, fake-host init scenarios, manifest), including motion props/reduced-motion suppression and the framed movable window toggle.
 - Scenarios covered: five-row overview counts; same-title projects + child blocked exact owner reply; double click/two requests/other client resolves first (at most one POST); timeout after server accepted (one POST, no replay, fresh snapshot removes); late snapshot/duplicate event/lost stream/resume; >50 sessions paging + pinned old run; no-service/401/empty/malformed distinct and recoverable; Persian/safe text + multiline/malicious plain text; quiet/restart-style badge freshness/no historical flood; forms no writes; demo isolated; monitor-only disabled; polling/reconnect/wake; compact toggle persists after host Store.Changed with no payload.
 - `node scripts/measure.mjs` (synthetic in-process Node reducer/selector over 20 changes): p50 0.895 ms, p95 2.559 ms, max 6.579 ms. This is **not** end-to-end Desktop frame latency; streaming/polling host targets are not measured on real hardware.
 - Real host screenshots captured with synthetic demo data in isolated profile at 125% scaling; see `docs/screenshots/`.
@@ -71,8 +72,8 @@ Untested hardware/host: 30-minute CPU/memory/process-count idle measurement, foc
 - [x] CI workflow `.github/workflows/ci.yml` runs tests, validation, synthetic measurement and package checks on Windows (no release publication).
 - [x] `scripts/package.ps1` builds `dist/perch-0.1.0.zip` and `dist/perch-0.1.0-monitor-only.zip` with root `plugin.toml`/`init.js`, local modules only, no `.cjs`, native binaries, credentials, fixtures or Node runtime files; writes `.sha256` checksums; validates both manifests against pinned schema.
 - [x] Final checksums recorded after final package build (see `dist/*.sha256`; values printed in final report):
-  - `dist/perch-0.1.0.zip` → `c02a73226411afa906431fdc3a3fa1e45be092df4fa609e26ea26b177c3c08b0`
-  - `dist/perch-0.1.0-monitor-only.zip` → `df1de56579c7a1d724ce18d400c5ba1af31384e0419af7ae5a3a9ddc34c2d50d`
+  - `dist/perch-0.1.0.zip` → `092885dd933dd0eebfe8fc59cb7aaa2ad1e4e512c2f1c9bbce42893150dce745`
+  - `dist/perch-0.1.0-monitor-only.zip` → `fa29b398d73dd4ff4368e25830501ac0e5147b729a26129a6b9a2b22c8213b6d`
 - [x] Real isolated install state (`Waiting for your OK`) and removal verified; dev `--plugin-dir` load/commands verified.
 - [x] Setup, compatibility, screenshots, limitations, privacy, monitoring-only and uninstall documented in README/docs.
 - [x] No live approval round trip was performed on the user's real service; documented as a gap rather than claimed as verified.
@@ -81,11 +82,11 @@ Untested hardware/host: 30-minute CPU/memory/process-count idle measurement, foc
 
 ```text
 pwsh -NoProfile -File ./scripts/probe.ps1                 -> OpenCode 2.6.0, lists OK, exit 0
-node --test                                                -> 57 pass, 0 fail
+node --test                                                -> 59 pass, 0 fail
 node scripts/validate.mjs                                  -> manifest OK: perch 0.1.0 (contract 1.21)
 node scripts/measure.mjs                                   -> p50 0.895 ms, p95 2.559 ms, max 6.579 ms (synthetic)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -> both archives + checksums
-opencode-desktop --plugin-index --plugin-dir .\plugin ...   -> perch 0.1.0 (contract 1.21, Dev, On), 5 commands
+opencode-desktop --plugin-index --plugin-dir .\plugin ...   -> perch 0.1.0 (contract 1.21, Dev, On), 6 commands
 opencode-desktop --plugin-index (isolated installed folder) -> Installed, Waiting for your OK
 ```
 

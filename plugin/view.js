@@ -1,6 +1,10 @@
 const D = require("./domain.js");
 
 function createView(ui) {
+    let reduceMotion = false;
+    function motion() {
+        return !reduceMotion;
+    }
     const C = {
         surface: ui.hex("#191919"),
         outline: ui.hex("#303030"),
@@ -118,12 +122,17 @@ function createView(ui) {
             justify: "center",
             hover: C.hover,
             press: C.press,
-            hoverTransition: 0.16,
+            hoverTransition: motion() ? 0.16 : "instant",
             color: C.text,
             disabled,
             opacity: disabled ? 0.5 : 1,
             cursor: disabled ? "not-allowed" : "pointer",
+            layout: motion(),
         };
+        if (motion()) {
+            props.pressScale = 0.97;
+            props.bounce = 0.2;
+        }
         if (!ghost) {
             props.border = C.outline;
             props.borderWidth = 1;
@@ -169,6 +178,10 @@ function createView(ui) {
                         label: `${header.review} needs review`,
                         hover: C.hover,
                         press: C.press,
+                        hoverTransition: motion() ? 0.16 : "instant",
+                        pressScale: motion() ? 0.97 : undefined,
+                        bounce: motion() ? 0.2 : undefined,
+                        layout: motion(),
                         px: 8,
                         h: 26,
                         radius: 13,
@@ -207,6 +220,7 @@ function createView(ui) {
                 h: compact ? 44 : 44,
                 gap: compact ? 4 : 6,
                 label: summary,
+                layout: motion(),
             },
             children
         );
@@ -231,7 +245,7 @@ function createView(ui) {
             children.push(textNode(parts.join(" · "), { size: 12, color: C.secondary, grow: 1, truncate: true }));
             children.push(textNode(conn.glyph, { size: 11, color: conn.color, label: conn.label }));
         }
-        return ui.row({ ...FOOTER, key: "footer" }, children);
+        return ui.row({ ...FOOTER, key: "footer", layout: motion() }, children);
     }
 
     function rowNode(view, row, actions) {
@@ -239,6 +253,21 @@ function createView(ui) {
         const elapsed = row.elapsedMs !== undefined ? D.formatElapsed(row.elapsedMs) : "";
         const child = row.childLabel ? `Child: ${row.childLabel}` : "";
         const label = `${row.project}. ${row.fullTitle}${child ? " (" + child + ")" : ""}. ${row.stateLabel}. ${row.activityText}${elapsed ? " " + elapsed : ""}`;
+        const spinning = motion() && (row.state === "running" || row.state === "retrying");
+        const glyph = spinning
+            ? ui.box(
+                  {
+                      key: "glyph",
+                      w: 20,
+                      h: 20,
+                      align: "center",
+                      justify: "center",
+                      shrink: false,
+                      loop: row.state === "retrying" ? "spin:1.8" : "spin:2.4",
+                  },
+                  [glyphNode(row.glyph, color, row.stateLabel, { size: 14, w: 20 })]
+              )
+            : glyphNode(row.glyph, color, row.stateLabel, { size: 14 });
         const middle = [
             textNode(row.activityText, {
                 size: 13,
@@ -253,7 +282,7 @@ function createView(ui) {
             middle.push(textNode(child, { size: 12, color: C.secondary, truncate: true, noWrap: true, dir: "auto" }));
         }
         const children = [
-            glyphNode(row.glyph, color, row.stateLabel, { size: 14 }),
+            glyph,
             textNode(row.project, { w: 104, size: 13, weight: "medium", color: C.text, truncate: true, dir: "auto" }),
             ui.col({ grow: 1, gap: 0, shrink: true, minW: 0 }, middle),
             textNode(elapsed, { w: 42, size: 12, color: C.secondary, tabular: true, textAlign: "end", label: elapsed ? `${row.stateLabel} ${elapsed}` : row.stateLabel }),
@@ -265,6 +294,12 @@ function createView(ui) {
                 key: row.key,
                 label,
                 onPress: view.Handler(() => actions.openRow(row.key)),
+                layout: motion(),
+                enter: motion() ? "fade slide-up" : undefined,
+                exit: motion() ? "fade" : undefined,
+                hoverTransition: motion() ? 0.16 : "instant",
+                pressScale: motion() ? 0.985 : undefined,
+                bounce: motion() ? 0.18 : undefined,
             },
             children
         );
@@ -282,14 +317,15 @@ function createView(ui) {
                     label: `Perch overview: ${model.header.running} running, ${model.header.review} needs review`,
                     keys: ["Escape"],
                     onKey: view.Handler(() => actions.back()),
-                    layout: !view.reducedMotion,
-                    enter: view.reducedMotion ? undefined : "fade",
+                    layout: motion(),
+                    enter: motion() ? "fade slide-down" : undefined,
+                    exit: motion() ? "fade" : undefined,
                 },
                 [headerNode(view, model, actions, { compact: true })]
             );
         }
         const rows = model.rows.map((row) => rowNode(view, row, actions));
-        const body = ui.col({ key: "rows", w: "full", grow: 1, gap: 0, scrollY: true, py: 2 }, rows);
+        const body = ui.col({ key: "rows", w: "full", grow: 1, gap: 0, scrollY: true, py: 2, layout: motion() }, rows);
         return ui.frame(
             {
                 ...ROOT,
@@ -297,8 +333,9 @@ function createView(ui) {
                 label: `Perch overview: ${model.header.running} running, ${model.header.review} needs review`,
                 keys: ["Escape"],
                 onKey: view.Handler(() => actions.back()),
-                layout: !view.reducedMotion,
-                enter: view.reducedMotion ? undefined : "fade",
+                layout: motion(),
+                enter: motion() ? "fade slide-down" : undefined,
+                exit: motion() ? "fade" : undefined,
             },
             [headerNode(view, model, actions, { compact: false }), body, footerNode(view, model, actions)]
         );
@@ -337,8 +374,21 @@ function createView(ui) {
                 })
             );
         }
-        if (buttons.length) children.push(ui.row({ key: "empty-actions", w: "full", align: "center", gap: 8 }, buttons));
-        const body = ui.col({ w: "full", grow: 1, pad: 20, gap: 10, align: "center", justify: "center" }, children);
+        if (buttons.length) children.push(ui.row({ key: "empty-actions", w: "full", align: "center", gap: 8, layout: motion() }, buttons));
+        const body = ui.col(
+            {
+                key: "empty-body",
+                w: "full",
+                grow: 1,
+                pad: 20,
+                gap: 10,
+                align: "center",
+                justify: "center",
+                layout: motion(),
+                enter: motion() ? "fade slide-up" : undefined,
+            },
+            children
+        );
         return ui.frame(
             {
                 ...ROOT,
@@ -346,6 +396,9 @@ function createView(ui) {
                 label: empty.title,
                 keys: ["Escape"],
                 onKey: view.Handler(() => actions.back()),
+                layout: motion(),
+                enter: motion() ? "fade" : undefined,
+                exit: motion() ? "fade" : undefined,
             },
             [headerNode(view, model, actions, { compact: false }), body]
         );
@@ -361,7 +414,7 @@ function createView(ui) {
             backButton(view, actions, "Back to overview"),
             glyphNode(row.glyph, color, row.stateLabel, { size: 16, w: 22 }),
         ];
-        if (row.state === "running" || row.state === "retrying") {
+        if ((row.state === "running" || row.state === "retrying") && motion()) {
             headerChildren.push(ui.loader({ size: 14, label: "Unknown progress" }));
         }
         if (model.state.demo) {
@@ -374,7 +427,7 @@ function createView(ui) {
             ])
         );
         if (elapsed) headerChildren.push(textNode(elapsed, { size: 12, color: C.secondary, tabular: true }));
-        const header = ui.row({ ...HEADER, key: "run-header", h: 52 }, headerChildren);
+        const header = ui.row({ ...HEADER, key: "run-header", h: 52, layout: motion() }, headerChildren);
 
         const bodyChildren = [];
         bodyChildren.push(textNode(row.fullTitle, { size: 13, color: C.text, wrap: true, selectable: true, dir: "auto" }));
@@ -394,12 +447,29 @@ function createView(ui) {
                 const actColor = act.status === "success" ? C.success : act.status === "failed" ? C.failure : C.progress;
                 const actGlyph = act.status === "success" ? "✓" : act.status === "failed" ? "×" : "◌";
                 const dur = act.durationMs !== undefined ? D.formatElapsed(act.durationMs) : "";
+                const actGlyphNode =
+                    act.status === "running" && motion()
+                        ? ui.box({ w: 16, h: 16, align: "center", justify: "center", shrink: false, loop: "spin:1.8" }, [
+                              textNode(actGlyph, { w: 16, size: 12, color: actColor, label: act.status }),
+                          ])
+                        : textNode(actGlyph, { w: 16, size: 12, color: actColor, label: act.status });
                 bodyChildren.push(
-                    ui.row({ key: "act-" + act.callId, w: "full", align: "center", gap: 8, h: 24 }, [
-                        textNode(actGlyph, { w: 16, size: 12, color: actColor, label: act.status }),
-                        textNode(act.summary, { grow: 1, size: 13, color: C.text, truncate: true, noWrap: true, dir: "auto" }),
-                        textNode(dur, { size: 12, color: C.secondary, tabular: true }),
-                    ])
+                    ui.row(
+                        {
+                            key: "act-" + act.callId,
+                            w: "full",
+                            align: "center",
+                            gap: 8,
+                            h: 24,
+                            layout: motion(),
+                            enter: motion() ? "fade slide-up" : undefined,
+                        },
+                        [
+                            actGlyphNode,
+                            textNode(act.summary, { grow: 1, size: 13, color: C.text, truncate: true, noWrap: true, dir: "auto" }),
+                            textNode(dur, { size: 12, color: C.secondary, tabular: true }),
+                        ]
+                    )
                 );
             }
         }
@@ -409,7 +479,10 @@ function createView(ui) {
         if (model.linkNotice) {
             bodyChildren.push(textNode(D.safeText(model.linkNotice), { size: 12, color: C.review, wrap: true }));
         }
-        const body = ui.col({ ...BODY, key: "run-body", scrollY: true }, bodyChildren);
+        const body = ui.col(
+            { ...BODY, key: "run-body", scrollY: true, layout: motion(), enter: motion() ? "fade slide-up" : undefined },
+            bodyChildren
+        );
         const footerChildren = [
             buttonNode({ key: "all-sessions", text: "All sessions", variant: "outline", size: "normal", onPress: view.Handler(() => actions.back()) }),
             ui.spacer(),
@@ -443,9 +516,11 @@ function createView(ui) {
                 label: `${row.stateLabel}: ${row.fullTitle}`,
                 keys: ["Escape"],
                 onKey: view.Handler(() => actions.back()),
-                layout: !view.reducedMotion,
+                layout: motion(),
+                enter: motion() ? "fade slide-up" : undefined,
+                exit: motion() ? "fade" : undefined,
             },
-            [header, body, ui.row({ ...FOOTER, key: "run-footer" }, footerChildren)]
+            [header, body, ui.row({ ...FOOTER, key: "run-footer", layout: motion() }, footerChildren)]
         );
     }
 
@@ -488,7 +563,7 @@ function createView(ui) {
                 })
             );
         }
-        const header = ui.row({ ...HEADER, key: "review-header", h: 44 }, headerChildren);
+        const header = ui.row({ ...HEADER, key: "review-header", h: 44, layout: motion() }, headerChildren);
         const bodyChildren = [];
         bodyChildren.push(textNode(item.project || D.projectName(item.directory), { size: 12, color: C.secondary, truncate: true, dir: "auto" }));
         bodyChildren.push(textNode(D.safeText(item.sessionTitle || item.sessionId), { size: 14, weight: "medium", color: C.text, wrap: true, selectable: true, dir: "auto" }));
@@ -536,7 +611,10 @@ function createView(ui) {
                     onPress: view.Handler(() => actions.copySessionId(item.sessionId)),
                 })
             );
-            const body = ui.col({ ...BODY, key: "review-body", scrollY: true }, bodyChildren);
+            const body = ui.col(
+                { ...BODY, key: "review-body", scrollY: true, layout: motion(), enter: motion() ? "fade slide-up" : undefined },
+                bodyChildren
+            );
             return ui.frame(
                 {
                     ...ROOT,
@@ -544,9 +622,11 @@ function createView(ui) {
                     label: "Answer needed in OpenCode",
                     keys: ["Escape"],
                     onKey: view.Handler(() => actions.back()),
-                    layout: !view.reducedMotion,
+                    layout: motion(),
+                    enter: motion() ? "fade slide-up" : undefined,
+                    exit: motion() ? "fade" : undefined,
                 },
-                [header, body, ui.row({ ...FOOTER, key: "review-footer" }, footerChildren)]
+                [header, body, ui.row({ ...FOOTER, key: "review-footer", layout: motion() }, footerChildren)]
             );
         }
 
@@ -615,7 +695,7 @@ function createView(ui) {
             bodyChildren.push(textNode("Scope is incomplete. Review this request in OpenCode before deciding.", { size: 12, color: C.review, wrap: true }));
         }
         if (review.status === "ready" && ft.ambiguous) {
-            footerNode = ui.row({ ...FOOTER, key: "review-footer" }, [
+            footerNode = ui.row({ ...FOOTER, key: "review-footer", layout: motion() }, [
                 buttonNode({ key: "all-sessions", text: "All sessions", variant: "outline", size: "normal", onPress: view.Handler(() => actions.back()) }),
                 ui.spacer(),
                 buttonNode({ key: "copy-session", text: "Copy session ID", variant: "outline", size: "normal", onPress: view.Handler(() => actions.copySessionId(item.sessionId)) }),
@@ -624,7 +704,7 @@ function createView(ui) {
             if (!model.writable) {
                 bodyChildren.push(textNode(model.writeReason || "Decisions are disabled while offline or read-only.", { size: 12, color: C.review, wrap: true }));
             }
-            footerNode = ui.row({ ...FOOTER, key: "review-footer" }, [
+            footerNode = ui.row({ ...FOOTER, key: "review-footer", layout: motion() }, [
                 buttonNode({
                     key: "deny",
                     text: "Deny",
@@ -644,17 +724,20 @@ function createView(ui) {
                 }),
             ]);
         } else if (review.status === "checking" || review.status === "sending") {
-            footerNode = ui.row({ ...FOOTER, key: "review-footer" }, [
+            footerNode = ui.row({ ...FOOTER, key: "review-footer", layout: motion() }, [
                 textNode(review.status === "checking" ? "Checking status…" : "Sending…", { size: 13, color: C.secondary }),
             ]);
         } else {
-            footerNode = ui.row({ ...FOOTER, key: "review-footer" }, [
+            footerNode = ui.row({ ...FOOTER, key: "review-footer", layout: motion() }, [
                 buttonNode({ key: "all-sessions", text: "All sessions", variant: "outline", size: "normal", onPress: view.Handler(() => actions.back()) }),
                 ui.spacer(),
                 buttonNode({ key: "copy-session", text: "Copy session ID", variant: "outline", size: "normal", onPress: view.Handler(() => actions.copySessionId(item.sessionId)) }),
             ]);
         }
-        const body = ui.col({ ...BODY, key: "review-body", scrollY: true }, bodyChildren);
+        const body = ui.col(
+            { ...BODY, key: "review-body", scrollY: true, layout: motion(), enter: motion() ? "fade slide-up" : undefined },
+            bodyChildren
+        );
         return ui.frame(
             {
                 ...ROOT,
@@ -662,7 +745,9 @@ function createView(ui) {
                 label: reviewTitle(review),
                 keys: ["Escape"],
                 onKey: view.Handler(() => actions.back()),
-                layout: !view.reducedMotion,
+                layout: motion(),
+                enter: motion() ? "fade slide-up" : undefined,
+                exit: motion() ? "fade" : undefined,
             },
             [header, body, footerNode]
         );
@@ -677,7 +762,7 @@ function createView(ui) {
             ...(state.demo ? [textNode("SIMULATED", { size: 11, weight: "semibold", color: C.review, label: "Simulated data" })] : []),
             textNode(`${state.pins.length}/${D.PIN_LIMIT} pinned`, { size: 12, color: state.pins.length >= D.PIN_LIMIT ? C.review : C.secondary, tabular: true }),
         ];
-        const header = ui.row({ ...HEADER, key: "picker-header" }, headerChildren);
+        const header = ui.row({ ...HEADER, key: "picker-header", layout: motion() }, headerChildren);
         const searchProps = {
             key: "picker-search",
             editor: model.editor,
@@ -701,7 +786,7 @@ function createView(ui) {
                 const rec = state.sessions && state.sessions[key];
                 const title = rec ? rec.title || rec.id : pin.sessionId;
                 bodyChildren.push(
-                    ui.row({ key: "pin-" + key, w: "full", align: "center", gap: 8, h: 34 }, [
+                    ui.row({ key: "pin-" + key, w: "full", align: "center", gap: 8, h: 34, layout: motion(), enter: motion() ? "fade slide-up" : undefined }, [
                         textNode(D.singleLine(D.projectName(pin.directory)), { size: 13, weight: "medium", color: C.text, w: 104, truncate: true, dir: "auto" }),
                         textNode(D.safeText(title), { grow: 1, size: 13, color: C.secondary, truncate: true, noWrap: true, dir: "auto" }),
                         buttonNode({ key: "unpin-" + key, text: "Unpin", variant: "ghost", size: "small", onPress: view.Handler(() => actions.togglePin(pin)) }),
@@ -722,7 +807,7 @@ function createView(ui) {
             const isPinned = pins.some((p) => p.directory === item.directory && p.sessionId === item.sessionId);
             const atLimit = state.pins.length >= D.PIN_LIMIT && !isPinned;
             bodyChildren.push(
-                ui.row({ key: "pick-" + key, w: "full", align: "center", gap: 8, h: 34 }, [
+                ui.row({ key: "pick-" + key, w: "full", align: "center", gap: 8, h: 34, layout: motion(), enter: motion() ? "fade slide-up" : undefined }, [
                     textNode(D.singleLine(D.projectName(item.directory)), { size: 13, weight: "medium", color: C.text, w: 104, truncate: true, dir: "auto" }),
                     ui.col({ grow: 1, gap: 0, shrink: true, minW: 0 }, [
                         textNode(D.safeText(item.title || item.sessionId), { size: 13, color: C.text, truncate: true, noWrap: true, dir: "auto" }),
@@ -755,7 +840,10 @@ function createView(ui) {
                 ])
             );
         }
-        const body = ui.col({ ...BODY, key: "picker-body", scrollY: true, gap: 2 }, bodyChildren);
+        const body = ui.col(
+            { ...BODY, key: "picker-body", scrollY: true, gap: 2, layout: motion(), enter: motion() ? "fade slide-up" : undefined },
+            bodyChildren
+        );
         return ui.frame(
             {
                 ...ROOT,
@@ -763,13 +851,16 @@ function createView(ui) {
                 label: "Choose sessions to pin",
                 keys: ["Escape"],
                 onKey: view.Handler(() => actions.back()),
-                layout: !view.reducedMotion,
+                layout: motion(),
+                enter: motion() ? "fade slide-up" : undefined,
+                exit: motion() ? "fade" : undefined,
             },
-            [header, ui.box({ w: "full", px: 14, pb: 6 }, [search]), body]
+            [header, ui.box({ key: "picker-search-wrap", w: "full", px: 14, pb: 6, layout: motion() }, [search]), body]
         );
     }
 
     function render(viewArg, model, actions, props) {
+        reduceMotion = Boolean(viewArg && viewArg.reducedMotion);
         const state = model.state;
         const level = state.ui.level;
         if (level === "review" && model.review) return renderReview(viewArg, model, actions);

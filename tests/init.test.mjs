@@ -584,7 +584,7 @@ test("registers windows, commands, settings and bootstraps local sessions withou
     assert.equal(primary.transparent, true);
     assert.equal(primary.clickThrough, false);
     assert.equal(typeof primary.render, "function");
-    assert.ok(host.command("toggle") && host.command("pin") && host.command("quiet") && host.command("status") && host.command("demo"));
+    assert.ok(host.command("toggle") && host.command("pin") && host.command("quiet") && host.command("status") && host.command("demo") && host.command("movable"));
     assert.ok(host.settingsPages.some((p) => p.id === "perch-settings"));
     assert.ok(host.eventSubscriptions.every((s) => s.options && s.options.server === "local"));
     assert.ok(backend.calls.every((c) => !c.options || c.options.server === "local"));
@@ -947,6 +947,29 @@ test("store Changed has no payload: settings stay, compact toggles render and pe
     assert.match(allText(tree), /1 running/);
     assert.equal(host.storeValue("preferences", {}).Get().compact, false);
     assert.equal(host.windowCalls[host.windowCalls.length - 1].options.height, 320);
+});
+
+test("framed movable window command toggles a draggable OS-titlebar window and back", async () => {
+    const backend = makeBackend({ sessions: [makeRawSession("run1", "C:\\A", { title: "One", busy: NOW - 1000 })], permissions: {} });
+    const host = createHost(backend);
+    await boot(host);
+    const primarySpec = host.windows.find((w) => w.id === "perch");
+    const framedSpec = host.windows.find((w) => w.id === "perch-framed");
+    assert.equal(primarySpec.frameless, true);
+    assert.equal(primarySpec.resizable, false);
+    assert.equal(framedSpec.frameless, false);
+    assert.equal(framedSpec.resizable, true);
+    host.command("toggle").run();
+    assert.equal(host.openWindows.has("perch"), true);
+    host.command("movable").run();
+    assert.equal(host.storeValue("preferences", {}).Get().framed, true);
+    assert.equal(host.openWindows.has("perch"), false);
+    assert.equal(host.openWindows.has("perch-framed"), true);
+    assert.match(host.toast.infos[host.toast.infos.length - 1].description, /drag its title bar/i);
+    host.command("movable").run();
+    assert.equal(host.storeValue("preferences", {}).Get().framed, false);
+    assert.equal(host.openWindows.has("perch-framed"), false);
+    assert.equal(host.openWindows.has("perch"), true);
 });
 
 test("picker pages, guards repeated cursor, search and pin limit five", async () => {

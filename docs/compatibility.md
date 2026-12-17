@@ -61,11 +61,13 @@ Baseline: OpenCode Desktop 2.6.0 on Windows, contract 1.21, plugin manifest sche
 
 ## Final host verification (M6)
 
-- `node --test` → **57 tests pass** (reducer/domain, transport, view, fake-host controller and manifest schema tests).
+- `node --test` → **59 tests pass** (reducer/domain, transport, view, fake-host controller and manifest schema tests), including motion props/reduced-motion suppression and the framed movable window toggle.
+- Real host motion check (without `--reduced-motion`): overview/review/run views rendered with `enter`/`exit`, `layout`, `hoverTransition`, `pressScale`, `bounce` and `loop` props with no plugin stderr errors. The host validates `loop` durations strictly: `"spin:2.4s"` fails with `"2.4s" is not a number`; numeric seconds `"spin:2.4"` is the accepted form (fixed).
+- Real host framed window check: **Perch: Toggle framed movable window** (`perch.movable`) opens title `Perch (framed)` with `WS_CAPTION` (`style 0x16CF0000`, 488×447 physical at 125%), and a real Win32 mouse drag on its title bar moved it exactly `-120,+90` px. The frameless primary overlay cannot be dragged (by design).
 - `node scripts/validate.mjs` → `manifest OK: perch 0.1.0 (contract 1.21)`; the monitor-only manifest also validates.
 - `node scripts/measure.mjs` → synthetic in-process Node reducer/selector over 20 changes: p50 **0.895 ms**, p95 **2.559 ms**, max **6.579 ms**. This is not an end-to-end Desktop frame latency measurement.
 - Real host `--plugin-index --plugin-dir .\plugin --snap ... --reduced-motion --no-local-server` with isolated `RUNE_DIRS_ROOT`:
-  `plugin index: plugin: perch 0.1.0 (contract 1.21, Dev, On)` and commands `perch.toggle`, `perch.pin`, `perch.quiet`, `perch.status`, `perch.demo`; exit 0; no plugin error in stderr.
+  `plugin index: plugin: perch 0.1.0 (contract 1.21, Dev, On)` and commands `perch.toggle`, `perch.pin`, `perch.quiet`, `perch.status`, `perch.movable`, `perch.demo`; exit 0; no plugin error in stderr.
 - Real isolated overlay window (temporary test copy auto-opening the explicit SIMULATED demo): window title `Perch`, visible, logical 376×320 (physical 470×400 at Windows 125% scaling), topmost frameless transparent overlay; minimizing the isolated Desktop main window kept Perch visible; a real Win32 mouse click on the pending row opened review and a real click on `Allow once` produced the `Allowed once` state; `WM_CLOSE` closed the window while the process stayed alive. Demo made zero host reads/writes.
 - Screenshots captured from that real host run (cropped to the Perch window only): `docs/screenshots/*-demo.png`.
 - Clean-profile install check: copying the plugin to `<RUNE_DIRS_ROOT>\data\rune-opencode\plugins\perch` and running `--plugin-index` printed `plugin: perch 0.1.0 (contract 1.21, Installed, Waiting for your OK)` with no commands contributed (trust gate). Deleting that folder and rerunning removed the `perch` line.
@@ -77,4 +79,5 @@ Baseline: OpenCode Desktop 2.6.0 on Windows, contract 1.21, plugin manifest sche
 - Service identity across a restart was not checked (would require stopping the user's live service).
 - Trust prompt click-through, Settings reload and disable switch were not automated in the isolated real profile; `--plugin-dir` trusted load, installed `Waiting for your OK` state and removal were verified.
 - Real Desktop frame latency, 30-minute idle CPU/memory/process count, focus while typing elsewhere, scaling 150%/200%, negative monitor coordinates, unplug/sleep/restart and notification behavior while minimized were not measured on real hardware; automated tests cover the state logic, polling/reconnect, stale/wake resnapshot and notification policy.
-- Host contract 1.21 lacks top-level event IDs/directory on `ServerEvent`, work-area geometry and dynamic resize; mitigations and stable-window fallback are documented above and in README.
+- Host contract 1.21 lacks top-level event IDs/directory on `ServerEvent`, work-area geometry and dynamic resize; mitigations, stable-window fallback and the framed movable fallback are documented above and in README.
+- Absence of legacy Electron `.cjs` bundle errors is based on clean isolated stderr/log evidence; no live legacy-plugin migration test was run.
