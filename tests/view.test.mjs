@@ -164,8 +164,7 @@ test("compact overview collapses to header, five marks and accessible summary", 
     const { actions } = fakeActions();
     const tree = view.render(fakeView(), modelFor(s), actions, { id: "perch", focused: false, width: 376, height: 44 });
     const text = allText(tree);
-    assert.match(text, /2 running/);
-    assert.match(text, /1 needs review/);
+    assert.match(text, /1 review/);
     assert.ok(findButton(tree, "Expand overview"), "compact header has an Expand overview control");
     const nodes = allNodes(tree);
     const root = nodes[0];
@@ -304,7 +303,7 @@ test("distinct offline/auth/malformed/empty states are recoverable and demo neve
     empty = D.reduce(empty, { type: "SNAPSHOT_APPLY", seq: 1, now: NOW, sessions: [], permissions: [], forms: [], openKeys: [], degraded: [] });
     empty = D.reduce(empty, { type: "SNAPSHOT_DONE", seq: 1, now: NOW, streamUp: true });
     const emptyTree = view.render(fakeView(), modelFor(empty), actions, { width: 376, height: 320 });
-    assert.match(allText(emptyTree), /No sessions yet/);
+    assert.match(allText(emptyTree), /No recent runs/);
     assert.match(allText(emptyTree), /Choose sessions/);
     assert.ok(!/SIMULATED/i.test(allText(emptyTree)));
     const demo = D.reduce(empty, { type: "SET_DEMO", enabled: true, now: NOW });
@@ -346,15 +345,8 @@ test("animations are smooth by default and suppressed under reduced motion", () 
     const root = nodes[0];
     assert.equal(root.props.key, "perch-root");
     assert.equal(root.props.layout, true);
-    // screen transition is a deterministic opacity/offset frame loop driven by model.transition
-    const still = nodes.find((n) => n.type === "col" && n.props.key === "perch-content");
-    assert.equal(still.props.opacity, 1);
-    assert.equal(still.props.offset, undefined);
-    let entering = allNodes(view.render(fakeView({ reducedMotion: false }), modelFor(s, { transition: { key: "overview", progress: 0.5 } }), actions, { width: 376, height: 320 })).find(
-        (n) => n.type === "col" && n.props.key === "perch-content"
-    );
-    assert.ok(entering.props.opacity > 0.3 && entering.props.opacity < 1);
-    assert.ok(entering.props.offset && entering.props.offset.y > 0);
+    const still = nodes.find((n) => n.type === "col" && String(n.props.key).startsWith("perch-content-"));
+    assert.equal(still.props.enter, "fade");
     const row = nodes.find((n) => n.type === "row" && n.props.role === "button" && /A\. Running/.test(String(n.props.label)));
     assert.ok(row);
     assert.equal(row.props.layout, true);
@@ -373,14 +365,14 @@ test("animations are smooth by default and suppressed under reduced motion", () 
     tree = view.render(fakeView({ reducedMotion: false }), modelFor(s, { transition: { key: "run", progress: 0.5 } }), actions, { width: 376, height: 320 });
     assert.ok(allNodes(tree).some((n) => n.type === "loader"));
     assert.ok(allNodes(tree).some((n) => n.type === "col" && n.props.key === "run-body" && /slide-up/.test(String(n.props.enter || ""))));
-    const enteringRun = allNodes(tree).find((n) => n.type === "col" && n.props.key === "perch-content");
-    assert.ok(enteringRun.props.opacity < 1 && enteringRun.props.offset.y > 0);
+    const enteringRun = allNodes(tree).find((n) => n.type === "col" && String(n.props.key).startsWith("perch-content-"));
+    assert.equal(enteringRun.props.enter, "fade");
     // reduced motion: no transition opacity/offset, loop, pressScale or loader animations
     tree = view.render(fakeView({ reducedMotion: true }), modelFor(s, { transition: { key: "run", progress: 0.5 } }), actions, { width: 376, height: 320 });
     const reducedNodes = allNodes(tree);
     assert.equal(reducedNodes[0].props.layout, false);
-    const reducedContent = reducedNodes.find((n) => n.type === "col" && n.props.key === "perch-content");
-    assert.equal(reducedContent.props.opacity, 1);
+    const reducedContent = reducedNodes.find((n) => n.type === "col" && String(n.props.key).startsWith("perch-content-"));
+    assert.equal(reducedContent.props.enter, undefined);
     assert.equal(reducedContent.props.offset, undefined);
     assert.ok(!reducedNodes.some((n) => typeof n.props.enter === "string"));
     assert.ok(!reducedNodes.some((n) => typeof n.props.exit === "string"));

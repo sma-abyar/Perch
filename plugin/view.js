@@ -102,20 +102,13 @@ function createView(ui) {
     }
 
     function screenWrap(model, children) {
-        const tr = model.transition || { progress: 1 };
-        const progress = typeof tr.progress === "number" ? Math.max(0, Math.min(1, tr.progress)) : 1;
-        const animated = motion() && progress < 1;
-        return ui.col(
-            {
-                key: "perch-content",
-                w: "full",
-                h: "full",
-                gap: 0,
-                opacity: animated ? 0.35 + 0.65 * progress : 1,
-                offset: animated ? { x: 0, y: Math.round((1 - progress) * 12) } : undefined,
-            },
-            children
-        );
+        const screen = model.transition ? model.transition.key : model.state.ui.level;
+        const mode = model.state.preferences.compact ? "small" : "full";
+        return ui.col({
+            key: "perch-content-" + screen + "-" + mode,
+            w: "full", h: "full", gap: 0,
+            enter: motion() ? "fade" : undefined,
+        }, children);
     }
 
     function glyphNode(glyph, color, label, extra) {
@@ -182,7 +175,34 @@ function createView(ui) {
         const header = model.header;
         const conn = connectionInfo(state);
         const compact = Boolean(opts && opts.compact);
-        const children = [];
+        const grip = ui.box({
+            key: "grip", w: 22, h: 26, align: "center", justify: "center",
+            radius: 8, hover: C.hover, label: "Drag Perch",
+            onDrag: view.Handler((event) => actions.dragGrip(event)),
+        }, [textNode("⠿", { size: 15, color: C.secondary })]);
+        const children = [grip];
+        if (compact) {
+            const active = model.rows.find((row) => row.state === "running");
+            const timer = active && active.elapsedMs !== undefined ? D.formatElapsed(active.elapsedMs) : "";
+            const summary = header.running + " running, " + header.review + " needs review";
+            const marks = header.marks.map((mark) => ui.box({
+                key: "mark-" + mark.key, w: 16, h: 22, align: "center", justify: "center",
+                label: mark.label, help: mark.label, radius: 6, hover: C.hover, role: "button", focusable: true,
+                loop: motion() && (mark.state === "running" || mark.state === "retrying") ? "spin:2.4" : undefined,
+                onPress: view.Handler(() => actions.openRow(mark.key)),
+            }, [glyphNode(mark.glyph, stateColor(mark.state), mark.label, { w: 16, size: 14 })]));
+            children.push(ui.row({ key: "marks", gap: 3, shrink: true, minW: 0, clip: true }, marks));
+            children.push(ui.spacer());
+            if (state.demo) children.push(textNode("SIM", { size: 10, color: C.review }));
+            const caption = header.review ? header.review + " review" : timer || (header.running ? header.running + " live" : header.retrying ? "Retrying" : "Idle");
+            const offline = state.connection.state === "stale" || (model.empty && model.empty.kind !== "empty");
+            children.push(textNode(offline ? (state.connection.state === "connecting" ? "Sync…" : "Offline") : caption, {
+                size: 12, color: header.review ? C.review : C.text, tabular: true, truncate: true, label: summary,
+            }));
+            children.push(buttonNode({ key: "expand", text: "▾", label: "Expand overview", variant: "ghost", size: "small",
+                onPress: view.Handler(() => actions.toggleCompact()) }));
+            return ui.row({ ...HEADER, key: "header", h: 34, px: 6, gap: 3, label: summary + ", " + conn.label }, children);
+        }
         children.push(glyphNode("◉", header.running > 0 ? C.progress : C.secondary, "Perch status"));
         children.push(textNode(`${header.running} running`, { size: 13, weight: "medium", color: C.text, tabular: true }));
         if (header.review > 0) {
@@ -209,33 +229,28 @@ function createView(ui) {
                 )
             );
         }
-        if (compact) {
-            for (const mark of header.marks) {
-                children.push(glyphNode(mark.glyph, stateColor(mark.state), mark.label, { size: 12, w: 12 }));
-            }
-        }
         children.push(ui.spacer());
         if (state.demo) {
             children.push(textNode("SIM", { size: 11, weight: "semibold", color: C.review, label: "Simulated data" }));
         }
-        if (!compact) children.push(textNode(conn.glyph, { size: 12, color: conn.color, label: conn.label }));
+        children.push(textNode(conn.glyph, { size: 12, color: conn.color, label: conn.label }));
         children.push(
             buttonNode({
-                key: compact ? "expand" : "compact",
-                text: compact ? "▸" : "▾",
-                label: compact ? "Expand overview" : "Compact overview",
+                key: "compact",
+                text: "▴",
+                label: "Compact overview",
                 variant: "ghost",
                 size: "small",
                 onPress: view.Handler(() => actions.toggleCompact()),
             })
         );
-        const summary = `Perch overview: ${header.running} running, ${header.review} needs review${compact ? ", " + (state.demo ? "simulated" : conn.label) : ""}`;
+        const summary = `Perch overview: ${header.running} running, ${header.review} needs review, ${conn.label}`;
         return ui.row(
             {
                 ...HEADER,
                 key: "header",
-                h: compact ? 44 : 44,
-                gap: compact ? 4 : 6,
+                h: 44,
+                gap: 6,
                 label: summary,
                 layout: motion(),
             },
@@ -245,7 +260,6 @@ function createView(ui) {
 
     function footerNode(view, model, actions) {
         const state = model.state;
-        const conn = connectionInfo(state);
         const children = [];
         if (state.demo) {
             children.push(textNode("SIMULATED · no requests are sent", { size: 12, color: C.review }));
@@ -254,20 +268,17 @@ function createView(ui) {
             children.push(buttonNode({ key: "retry", text: "Retry", size: "small", variant: "ghost", onPress: view.Handler(() => actions.retry()) }));
         } else if (state.connection.degraded && state.connection.degraded.length > 0) {
             children.push(textNode("Partial coverage: " + state.connection.degraded.map(D.singleLine).join(", "), { size: 12, color: C.review, grow: 1, truncate: true }));
-        } else {
-            const sync = D.formatClock(state.connection.lastSync);
-            const parts = [`${state.pins.length}/${D.PIN_LIMIT} pinned`];
-            if (state.preferences.quiet) parts.push("Quiet");
-            if (sync) parts.push("Last sync " + sync);
-            children.push(textNode(parts.join(" · "), { size: 12, color: C.secondary, grow: 1, truncate: true }));
-            children.push(textNode(conn.glyph, { size: 11, color: conn.color, label: conn.label }));
         }
         return ui.row({ ...FOOTER, key: "footer", layout: motion() }, children);
     }
 
-    function rowNode(view, row, actions) {
+    function rowNode(view, row, actions, now) {
         const color = stateColor(row.state);
         const elapsed = row.elapsedMs !== undefined ? D.formatElapsed(row.elapsedMs) : "";
+        const finished = ["failed", "completed", "interrupted"].includes(row.state);
+        const minutes = Math.max(0, Math.floor((now - row.updated) / 60000));
+        const age = minutes < 1 ? "now" : minutes < 60 ? minutes + "m" : Math.floor(minutes / 60) + "h";
+        const clock = finished && row.updated ? age : elapsed;
         const child = row.childLabel ? `Child: ${row.childLabel}` : "";
         const label = `${row.project}. ${row.fullTitle}${child ? " (" + child + ")" : ""}. ${row.stateLabel}. ${row.activityText}${elapsed ? " " + elapsed : ""}`;
         const spinning = motion() && (row.state === "running" || row.state === "retrying");
@@ -295,14 +306,13 @@ function createView(ui) {
             }),
         ];
         if (child) {
-            middle.unshift();
             middle.push(textNode(child, { size: 12, color: C.secondary, truncate: true, noWrap: true, dir: "auto" }));
         }
         const children = [
             glyph,
             textNode(row.project, { w: 104, size: 13, weight: "medium", color: C.text, truncate: true, dir: "auto" }),
             ui.col({ grow: 1, gap: 0, shrink: true, minW: 0 }, middle),
-            textNode(elapsed, { w: 42, size: 12, color: C.secondary, tabular: true, textAlign: "end", label: elapsed ? `${row.stateLabel} ${elapsed}` : row.stateLabel }),
+            textNode(clock, { w: 42, size: 12, color: C.secondary, tabular: true, textAlign: "end", label: elapsed ? `${row.stateLabel} ${elapsed}` : row.stateLabel }),
             textNode("›", { w: 14, size: 14, color: C.secondary, textAlign: "end" }),
         ];
         return ui.row(
@@ -328,8 +338,8 @@ function createView(ui) {
             return ui.frame(
                 {
                     ...ROOT,
-                    h: 44,
-                    minH: 44,
+                    h: 36,
+                    minH: 36,
                     key: "perch-root",
                     label: `Perch overview: ${model.header.running} running, ${model.header.review} needs review`,
                     keys: ["Escape"],
@@ -339,7 +349,7 @@ function createView(ui) {
                 [screenWrap(model, [headerNode(view, model, actions, { compact: true })])]
             );
         }
-        const rows = model.rows.map((row) => rowNode(view, row, actions));
+        const rows = model.rows.map((row) => rowNode(view, row, actions, model.state.now));
         const body = ui.col({ key: "rows", w: "full", grow: 1, gap: 0, scrollY: true, py: 2, layout: motion() }, rows);
         return ui.frame(
             {
@@ -350,7 +360,7 @@ function createView(ui) {
                 onKey: view.Handler(() => actions.back()),
                 layout: motion(),
             },
-            [screenWrap(model, [headerNode(view, model, actions, { compact: false }), body, footerNode(view, model, actions)])]
+            [screenWrap(model, [headerNode(view, model, actions, { compact: false }), body, ...(model.state.demo || model.state.connection.state === "stale" || model.state.connection.degraded.length ? [footerNode(view, model, actions)] : [])])]
         );
     }
 
@@ -875,6 +885,7 @@ function createView(ui) {
         if (level === "review" && model.review) return renderReview(viewArg, model, actions);
         if (level === "picker") return renderPicker(viewArg, model, actions);
         if (level === "run" && model.run) return renderRun(viewArg, model, actions);
+        if (state.preferences.compact) return renderOverview(viewArg, model, actions);
         if (model.empty) return renderEmpty(viewArg, model, actions);
         return renderOverview(viewArg, model, actions);
     }

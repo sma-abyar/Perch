@@ -3,6 +3,7 @@ const ACTIVITY_LIMIT = 50;
 const TOOL_NAME_LIMIT = 400;
 const EVENT_ID_LIMIT = 1024;
 
+const RECENT_MS = 2 * 60 * 60 * 1000;
 const PREF_NAMES = ["quiet", "compact"];
 const ALLOWED_DECISIONS = ["once", "reject"];
 
@@ -1382,7 +1383,12 @@ function selectRows(state) {
         let runningSince = null;
         let completedElapsed = undefined;
         let latestActivity = null;
+        let lastRun = 0;
         for (const rec of members) {
+            // Viewing an old tab can bump updated without running a turn.
+            const t = rec.time || {};
+            const end = t.idle || t.busy || (rec.outcome ? t.updated : t.created);
+            lastRun = Math.max(lastRun, end || 0);
             if (rec.status && rec.status.type === "busy" && !runningMember) runningMember = rec;
             if (rec.status && rec.status.type === "retry" && !retryMember) retryMember = rec;
             if (rec.outcome === "failed") failed = true;
@@ -1404,6 +1410,8 @@ function selectRows(state) {
         else if (interrupted) rowState = "interrupted";
         else if (completed) rowState = "completed";
         else if (members.some((m) => m.status && m.status.type === "idle")) rowState = "idle";
+        if (latestActivity) lastRun = Math.max(lastRun, latestActivity.endedAt || latestActivity.startedAt || 0);
+        if (!memberPending.length && !runningMember && !retryMember && !pinned && lastRun < state.now - RECENT_MS) continue;
         if (root.archived) {
             if (memberPending.length === 0) continue;
         } else if (memberPending.length === 0 && !runningMember && !retryMember && !failed && !interrupted && !completed && !pinned && !isOpen && !members.some((m) => m.observedRunning)) {
@@ -1467,7 +1475,7 @@ function selectRows(state) {
             pinned,
             pinOrder,
             isOpen,
-            updated: root.time && isNum(root.time.updated) ? root.time.updated : 0,
+            updated: lastRun,
             groupRank,
             activities: state.activity[root.key] || [],
         };
@@ -1578,7 +1586,7 @@ function selectEmptyState(state) {
     const rows = selectRows(state);
     const pending = selectBadge(state);
     if ((conn === "live" || conn === "empty") && rows.length === 0 && pending === 0) {
-        return { kind: "empty", title: "No sessions yet", detail: "Start a session or choose sessions to watch.", canRetry: true };
+        return { kind: "empty", title: "No recent runs", detail: "Showing the last 2 hours. Pin a session to keep it here.", canRetry: true };
     }
     return null;
 }

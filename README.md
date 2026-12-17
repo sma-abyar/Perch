@@ -2,20 +2,20 @@
 
 A floating Rune window plugin for **OpenCode Desktop 2.6.0-2.6.1 on Windows** (plugin contract 1.21). Watch five local sessions in one corner of the screen, follow their activity, and review single-use permission requests without losing your place.
 
-**Status:** implemented (`0.1.0`). Installable Psychoscript GUI plugin with `plugin.toml`, `init.js`, `domain.js`, `transport.js`, `view.js` and `mode.js`. No legacy Electron `.cjs` bundle, native binary, standalone app or external server is used.
+**Status:** implemented (`0.2.0`). Installable Psychoscript GUI plugin with `plugin.toml`, `init.js`, `domain.js`, `transport.js`, `view.js`, `placement.js`, `display.js` and `mode.js`. No legacy Electron `.cjs` bundle, native binary, standalone app or external server is used.
 
 ![Perch overview with simulated data](docs/screenshots/overview-demo.png)
 
-> All screenshots use the explicit **SIMULATED** demo dataset. They were captured from the real OpenCode Desktop 2.6.0 host in an isolated `RUNE_DIRS_ROOT` profile at Windows 125% scaling using a temporary test copy that auto-opened the demo; the shipped plugin opens its window on start but never shows demo data automatically.
+> Screenshots show the earlier 0.1.0 layout. All screenshots use the explicit **SIMULATED** demo dataset. They were captured from the real OpenCode Desktop 2.6.0 host in an isolated `RUNE_DIRS_ROOT` profile at Windows 125% scaling using a temporary test copy that auto-opened the demo; the shipped plugin opens its window on start but never shows demo data automatically.
 
 ## What it does
 
-- Shows pending permission/form requests, running and retrying runs first, then up to five pinned sessions, then recent terminal/open sessions in a scrollable list. Historical idle and archived rows are excluded by default.
+- Shows pending permission/form requests, running and retrying runs first, then up to five pinned sessions, then sessions active within the last two hours. A recorded run end takes precedence over metadata updates. Historical idle and archived rows are excluded by default.
 - Child sessions are grouped under their parent row with a child label; a pending request always replies to its actual owner session and never double-counts the parent.
 - Pins up to five sessions with a searchable, cursor-paginated picker. Pinned details are refreshed even when they fall outside a session page.
 - Shows verified turn outcomes: green success only after a fresh session detail read confirms `outcome = succeeded`; idle alone stays idle, and a finished tool call does not mark a turn complete.
-- Soft motion: opening a project/review/picker fades and slides the content in over 180 ms (frame-driven with `opacity`/`offset`), rows and buttons use a subtle press bounce and hover transition, running/retrying glyphs spin gently, and layout changes animate with `layout`. All of it is suppressed automatically when the host reports reduced motion.
-- The window height fits the visible content: one row opens at 124 logical px, grows with rows up to 320, compact stays 44, and detail/review/picker screens use 320 with internal scroll. Resizing only happens when opening, on explicit compact/nav changes, or while the window is focused, so it never steals focus from the editor.
+- Rune handles screen fades, layout, hover and activity indicators. Reduced motion disables these effects.
+- The compact strip is 36 logical points tall. Hover over a mark for the project and state, click it to open details or review. The overview shows elapsed time for running work and age for finished work.
 - Review bubbles: shows the full tool, target/command, message, source, scope patterns and metadata in a scrollable plain-text view. Ambiguous scope disables the decision and directs the user to OpenCode.
 - Replies use only single-use **Allow once** (`decision: "once"`) or **Deny** (`decision: "reject"`). Each review is bound to connection generation, location, owner session, request ID and a digest of the displayed payload. It is locked on click, re-fetched and verified field by field, then submitted at most once. Never persists allow rules; never automatically retries a timeout.
 - Forms are separate: safe question summary plus a verified OpenCode hand-off (or Copy session ID when no link can be opened). Perch never submits form answers.
@@ -25,15 +25,21 @@ A floating Rune window plugin for **OpenCode Desktop 2.6.0-2.6.1 on Windows** (p
 
 ## Install
 
+### Calibrated installation from the checkout (Windows PowerShell 7)
+
+Run `pwsh -NoProfile -File ./scripts/install.ps1` from the repository root. It backs up an existing reply-enabled installation under `%LOCALAPPDATA%\Perch\backups` and writes the primary display work area into the installed display.js. Restart Desktop when convenient and review its plugin trust prompt. Repeat after changing the primary display, scale or taskbar layout.
+
+Drag the dotted grip on the overview or compact strip. Release within 32 logical points of an edge to snap. Use **Perch: Move to top-right** or the other three corners for exact placement. **Perch: Reset position** returns to the default corner. The plugin stores the last position separately from pins.
+
 ### From the archive (normal reply-enabled build)
 
-1. Unpack `dist/perch-0.1.0.zip` into the OpenCode Desktop plugin folder for your channel. On Windows stable builds this is:
+1. Unpack `dist/perch-0.2.0.zip` into the OpenCode Desktop plugin folder for your channel. On Windows stable builds this is:
 
    ```text
    %APPDATA%\rune-opencode.stable\plugins\perch\
    ```
 
-   It must contain `plugin.toml`, `init.js`, `domain.js`, `transport.js`, `view.js` and `mode.js` at its root. (The pinned guide writes `%APPDATA%\rune-opencode`; the 2.6.0 source uses the channel-specific `rune-opencode.stable` folder on stable builds.)
+   It must contain `plugin.toml`, `init.js`, `domain.js`, `transport.js`, `view.js`, `placement.js`, `display.js` and `mode.js` at its root. (The pinned guide writes `%APPDATA%\rune-opencode`; the 2.6.0 source uses the channel-specific `rune-opencode.stable` folder on stable builds.)
 
 2. Start/restart OpenCode Desktop. On first run the host asks **Enable plugin "Perch"?** and lists source provenance and the two requested capabilities:
    - `windows` — register and control the floating Rune windows;
@@ -45,7 +51,7 @@ A floating Rune window plugin for **OpenCode Desktop 2.6.0-2.6.1 on Windows** (p
    opencode-desktop --plugin-index
    ```
 
-   The index should list `perch 0.1.0 (contract 1.21, ...)` and its commands.
+   The index should list `perch 0.2.0 (contract 1.21, ...)` and its commands.
 
 ### Development / isolated launch
 
@@ -57,11 +63,11 @@ opencode-desktop --plugin-dir .\plugin
 
 ### Monitor-only build
 
-`dist/perch-0.1.0-monitor-only.zip` omits `server-write`, sets `mode.js` to `{ monitorOnly: true }`, and disables Allow/Deny in the UI while keeping monitoring, notifications, forms hand-off and history. See [docs/monitoring-only.md](docs/monitoring-only.md).
+`dist/perch-0.2.0-monitor-only.zip` omits `server-write`, sets `mode.js` to `{ monitorOnly: true }`, and disables Allow/Deny in the UI while keeping monitoring, notifications, forms hand-off and history. See [docs/monitoring-only.md](docs/monitoring-only.md).
 
 ## Use
 
-- **Show / Hide Perch** (`perch.toggle`) hides or reopens the card, which opens automatically when the plugin starts. It is a frameless, transparent, always-on-top overlay (376 logical px wide, content-sized height 44-320). Contract 1.21 exposes no work-area geometry or frameless drag API, so the host places it and the card itself cannot be dragged.
+- **Show / Hide Perch** (`perch.toggle`) reopens the frameless overlay at its saved position.
 - **Pin sessions…** (`perch.pin`) opens the searchable picker (pins are limited to five).
 - **Toggle quiet mode** (`perch.quiet`) keeps the badge and suppresses notifications/announcements.
 - **Connection status** (`perch.status`) reports local connection state, last sync and degraded coverage.
@@ -86,7 +92,7 @@ Verified on the real OpenCode Desktop host in isolated profiles (2.6.0 and 2.6.1
 
 Known limits on contract 1.21 / Desktop 2.6.0-2.6.1:
 
-- No contract method exposes work-area/monitor geometry or a way to drag a frameless window. Perch therefore uses the frameless host-placed card rather than adding an OS title bar; it is 376 logical px wide, sizes its height to the visible rows (124 to 320; detail screens 320; compact 44) and scrolls internally when needed.
+- Contract 1.21 does not provide monitor work areas. The installer calibrates one primary display. A plain archive defaults to the upper left with only left and top snapping. Drag uses Rune pointer events and position updates via Windows.Open. Continuous mouse tracking and native resizing smoothness still need manual confirmation.
 - The host `ServerEvent` exposes only `type`, `data` and `serverId` (no top-level event ID/created/directory). Perch uses `eventID`/`executionEventID`/`eventCreated` when the host adds them, a bounded fingerprint for immediate duplicates, and resnapshot reconciliation.
 - Host event delivery is scoped to the active server; reads and writes for Perch always explicitly target `{ server: "local" }`, and polling/30 s reconciliation keeps local data accurate if the active tab switches to a remote server.
 - No ordered plan/step metadata is available from verified session/event fields, so the selected run shows a spinner for unknown progress instead of fabricated percentages/segments. Verified changed-file counts are not fetched; omit rather than fabricate.
@@ -117,9 +123,9 @@ node scripts/measure.mjs
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
 ```
 
-- `node --test` runs 61 pure-JS, fake-host and view tests (`tests/`), including reduced-motion suppression, frame-driven screen transitions, content-sized window height and automatic frameless window opening.
+- `node --test` runs 67 pure-JS, fake-host and view tests (`tests/`), including reduced-motion suppression, native transition keys, placement, two-hour expiry, content-sized window height and automatic frameless window opening.
 - `node scripts/validate.mjs` validates `plugin/plugin.toml` against the pinned contract 1.21 schema in `schemas/plugin.schema.json`.
-- `scripts/package.ps1` validates manifests, rejects forbidden files (`.cjs`, native binaries, Node runtime files, tests, credentials), builds `dist/perch-0.1.0.zip` and `dist/perch-0.1.0-monitor-only.zip`, and writes `.sha256` files.
+- `scripts/package.ps1` validates manifests, rejects forbidden files (`.cjs`, native binaries, Node runtime files, tests, credentials), builds `dist/perch-0.2.0.zip` and `dist/perch-0.2.0-monitor-only.zip`, and writes `.sha256` files.
 - CI (`.github/workflows/ci.yml`) runs tests, schema validation, synthetic measurement and packaging on Windows; it does not publish a release.
 
 ## Uninstall

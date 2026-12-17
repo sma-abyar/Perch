@@ -103,7 +103,7 @@ test("five distinct rows, two running and one review; pending/running/pinned/rec
     const header = D.selectHeader(s);
     assert.equal(header.running, 2);
     assert.equal(header.review, 1);
-    assert.deepEqual(rows.map((r) => r.state), ["pending", "running", "running", "failed", "idle"]);
+    assert.deepEqual(rows.map((r) => r.state), ["pending", "running", "running", "idle", "failed"]);
 });
 
 test("historical idle rows are excluded unless pinned or open, archived always excluded", () => {
@@ -457,4 +457,26 @@ test("permission digest changes when any scope field changes", () => {
     assert.notEqual(d1, D.permissionDigest({ ...base, save: ["all"] }));
     assert.notEqual(d1, D.permissionDigest({ ...base, metadata: { a: 2 } }));
     assert.notEqual(d1, D.permissionDigest({ ...base, message: "changed" }));
+});
+
+test("two-hour window uses actual runs, retains long tasks, requests and pins", () => {
+    const edge = NOW - 7200000;
+    const old = edge - 86400000;
+    const dir = "C:\\demo";
+    const key = id => D.sessionKey("local", dir, id);
+    let s = liveState({
+        sessions: [
+            session("stale", dir, { idle: old, outcome: "succeeded" }),
+            session("edge", dir, { idle: edge, outcome: "failed" }),
+            session("working", dir, { busy: old }),
+            session("waiting", dir, { idle: old }),
+            session("saved", dir, { idle: old, outcome: "succeeded" }),
+        ],
+        permissions: [permission("req", "waiting", dir)],
+        openKeys: [key("stale")],
+    });
+    s = D.reduce(s, { type: "PIN_SET", pins: [{ server: "local", directory: dir, sessionId: "saved" }] });
+    assert.deepEqual(D.selectRows(s).map(r => r.sessionId), ["waiting", "working", "saved", "edge"]);
+    s = D.reduce(s, {type: "TICK", now: NOW + 1});
+    assert.deepEqual(D.selectRows(s).map(r => r.sessionId), ["waiting", "working", "saved"]);
 });

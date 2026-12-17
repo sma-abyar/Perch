@@ -746,7 +746,7 @@ test("reply timeout is never replayed; fresh snapshot removes accepted request",
     host.signals.visibilityChanged.Fire(true);
     await host.task.flush();
     tree = host.render();
-    assert.match(allText(tree), /No sessions yet|Resolved elsewhere/);
+    assert.match(allText(tree), /No recent runs|Resolved elsewhere/);
     assert.equal(backend.calls.filter((c) => c.method === "POST").length, 1, "still one write, no replay");
 });
 
@@ -903,7 +903,7 @@ test("unavailable, unauthorized, malformed and empty states recover via Retry an
     await host.task.flush();
     tree = host.render();
     text = allText(tree);
-    assert.match(text, /No sessions yet/);
+    assert.match(text, /No recent runs/);
     assert.match(text, /Choose sessions/);
     assert.ok(!/SIMULATED/.test(text));
 });
@@ -953,14 +953,14 @@ test("store Changed has no payload: settings stay, compact toggles render and pe
     tree = host.render();
     assert.ok(findButton(tree, "Expand overview"));
     assert.equal(host.openWindows.has("perch"), true);
-    assert.equal(host.windowCalls[host.windowCalls.length - 1].options.height, 44);
+    assert.equal(host.windowCalls[host.windowCalls.length - 1].options.height, 36);
     // expand back
     findButton(tree, "Expand overview").props.onPress({});
     await host.task.flush();
     tree = host.render();
     assert.match(allText(tree), /1 running/);
     assert.equal(host.storeValue("preferences", {}).Get().compact, false);
-    assert.equal(host.windowCalls[host.windowCalls.length - 1].options.height, 124);
+    assert.equal(host.windowCalls[host.windowCalls.length - 1].options.height, 92);
 });
 
 test("only the frameless window is registered and old framed preferences are ignored", async () => {
@@ -982,7 +982,7 @@ test("window height fits visible content and grows for detail only while focused
     const host = createHost(backend);
     await boot(host);
     await host.task.advance(150);
-    // 7 rows fit capped at 320; detail is 320 too.
+    // 7 rows fit in 320 logical points.
     assert.equal(host.openWindows.has("perch"), true);
     assert.equal(host.windowCalls[host.windowCalls.length - 1].options.height, 320);
     // one visible row after dropping the rest via a new snapshot
@@ -990,7 +990,7 @@ test("window height fits visible content and grows for detail only while focused
     const host2 = createHost(single);
     await boot(host2);
     await host2.task.advance(150);
-    assert.equal(host2.windowCalls[host2.windowCalls.length - 1].options.height, 124);
+    assert.equal(host2.windowCalls[host2.windowCalls.length - 1].options.height, 92);
     // Open detail via row press: height becomes 320 while focused
     const tree = host2.render();
     const row = allNodes(tree).find((n) => n.props && n.props.role === "button" && /Only/.test(String(n.props.label || "")));
@@ -1001,7 +1001,7 @@ test("window height fits visible content and grows for detail only while focused
     // Back returns to content height
     findButton(host2.render(), "Back to overview").props.onPress({});
     await host2.task.flush();
-    assert.equal(host2.windowCalls[host2.windowCalls.length - 1].options.height, 124);
+    assert.equal(host2.windowCalls[host2.windowCalls.length - 1].options.height, 92);
     // Unfocused window does not get resized/focused on state changes
     host2.services.Windows.setFocused(null);
     const callsBefore = host2.windowCalls.length;
@@ -1010,28 +1010,21 @@ test("window height fits visible content and grows for detail only while focused
     assert.equal(host2.windowCalls.filter((c) => c.op === "open").length, host2.windowCalls.slice(0, callsBefore).filter((c) => c.op === "open").length);
 });
 
-test("opening a row plays a frame-driven fade/slide and settles after 180ms", async () => {
+test("opening a row changes the native transition key only once", async () => {
     const backend = makeBackend({ sessions: [makeRawSession("only", "C:\\One", { title: "Only", busy: NOW - 1000 })], permissions: {} });
     const host = createHost(backend);
     await boot(host);
     await host.task.advance(300);
     assert.equal(host.openWindows.has("perch"), true);
-    const findContent = (tree) => allNodes(tree).find((n) => n.type === "col" && n.props.key === "perch-content");
+    const findContent = (tree) => allNodes(tree).find((n) => n.type === "col" && String(n.props.key).startsWith("perch-content-"));
     const steady = findContent(host.render());
-    assert.equal(steady.props.opacity, 1);
-    assert.equal(steady.props.offset, undefined);
     const row = allNodes(host.render()).find((n) => n.props && n.props.role === "button" && /Only/.test(String(n.props.label || "")));
     row.props.onPress({});
     const first = findContent(host.render());
-    assert.ok(first.props.opacity < 1 && first.props.offset && first.props.offset.y > 0, "drill-down starts faded and offset");
-    await host.task.advance(50);
-    const mid = findContent(host.render());
-    assert.ok(mid.props.opacity > first.props.opacity && mid.props.opacity < 1, "opacity eases in");
-    assert.ok(mid.props.offset.y < first.props.offset.y, "content slides into place");
+    assert.notEqual(first.props.key, steady.props.key);
+    assert.equal(first.props.enter, "fade");
     await host.task.advance(300);
-    const final = findContent(host.render());
-    assert.equal(final.props.opacity, 1);
-    assert.equal(final.props.offset, undefined);
+    assert.equal(findContent(host.render()).props.key, first.props.key);
 });
 
 test("picker pages, guards repeated cursor, search and pin limit five", async () => {
@@ -1126,4 +1119,37 @@ test("stream disconnect switches to polling mode every 3s; reconnect resnapshot;
     await host.task.flush();
     const tree = host.render();
     assert.match(allText(tree), /1 running/);
+});
+
+test("frameless grip moves the overlay, snaps on release and remembers position", async () => {
+    const host = createHost(makeBackend({ sessions: [makeRawSession("one", "C:\\One", {busy: NOW - 2000})], permissions: {} }));
+    await boot(host);
+    const grip = allNodes(host.render()).find(n => n.props.key === "grip").props;
+    const last = () => host.windowCalls.at(-1).options;
+    grip.onDrag({phase:"down"});
+    grip.onDrag({phase:"move", dx:81, dy:22});
+    assert.deepEqual([last().x, last().y], [93,34]);
+    grip.onDrag({phase:"up"});
+    assert.deepEqual([last().x, last().y], [93,12]);
+    assert.equal(host.storeValue("placement", {}).Get().x, 93);
+    host.command("toggle").run();
+    host.command("toggle").run();
+    assert.equal(last().x, 93);
+    host.command("reset-position").run();
+    assert.equal(last().x, 12);
+});
+
+test("compact session button opens full-sized details and back restores the strip", async () => {
+    const host = createHost(makeBackend({ sessions: [makeRawSession("one", "C:\\One", {busy: NOW - 2000})], permissions: {} }));
+    await boot(host);
+    findButton(host.render(), "Compact overview").props.onPress({});
+    const last = () => host.windowCalls.at(-1).options;
+    assert.equal(last().width, 153);
+    const mark = allNodes(host.render()).find(n => String(n.props.key).startsWith("mark-"));
+    assert.match(mark.props.help, /One/);
+    mark.props.onPress({});
+    assert.equal(last().height, 320);
+    assert.equal(last().width, 376);
+    allNodes(host.render())[0].props.onKey({keyName:"Escape"});
+    assert.equal(last().height, 36);
 });

@@ -4,13 +4,15 @@ const D = require("./domain.js");
 const T = require("./transport.js");
 const { createView } = require("./view.js");
 
+const { place } = require("./placement.js");
+const area = require("./display.js");
 const viewRenderer = createView(ui);
 const WINDOW_PRIMARY = "perch";
 const MAX_SNAPSHOT_PAGES = 20;
 const OWNER_LEASE_MS = 5000;
 const WINDOW_WIDTH = 376;
 const OVERVIEW_HEIGHT_MAX = 320;
-const OVERVIEW_CHROME = 86;
+const OVERVIEW_CHROME = 54;
 const OVERVIEW_ROW = 38;
 const DETAIL_HEIGHT = 320;
 const MESSAGE_HEIGHT = 220;
@@ -55,9 +57,11 @@ module.exports = plugin.defineWindow((ctx) => {
     let lastPublishAt = 0;
     let lastBadge = 0;
     let lastWindowHeight = null;
-    let screenKey = "";
-    let transitionProgress = 1;
-    let transitionTimer = null;
+    const placementStore = Store.Value("placement", {});
+    const saved = placementStore.Get();
+    let position = saved && Number.isFinite(saved.x) ? saved : null;
+    let drag = null;
+    let lastWidth = null;
     let publishTimer = null;
     let notifyTimer = null;
     let dirtyTimer = null;
@@ -137,8 +141,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (disposed) return;
         lastPublishAt = System.Now();
         syncBadge();
-        syncScreenTransition();
-        applyWindowHeight(false);
+        applyWindowSize(false);
         try {
             changed.Fire();
         } catch (error) {
@@ -849,7 +852,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         const open = Windows.IsOpen(WINDOW_PRIMARY);
         const hasRunning = D.selectRows(state).some((row) => row.state === "running" || row.state === "retrying");
-        if (open && hasRunning) dispatch({ type: "TICK", now }, { persist: false });
+        if (open && (hasRunning || Math.floor(now / 60000) !== Math.floor(state.now / 60000))) dispatch({ type: "TICK", now }, { persist: false });
         else state = D.reduce(state, { type: "TICK", now });
         const liveStreaming = streamUp && (state.connection.state === "live" || state.connection.state === "empty");
         if (liveStreaming) {
@@ -983,44 +986,45 @@ module.exports = plugin.defineWindow((ctx) => {
         return "overview";
     }
 
-    function syncScreenTransition() {
-        const key = currentScreenKey();
-        if (!screenKey) {
-            screenKey = key;
-            transitionProgress = 1;
+    function windowSize() {
+        const level = state.ui.level;
+        if (level !== "overview") return { width: WINDOW_WIDTH, height: DETAIL_HEIGHT };
+        if (state.preferences.compact) {
+            const header = D.selectHeader(state);
+            const count = state.initialized ? header.marks.length : 5;
+            const width = (count ? 134 + 19 * count : 142) + (state.demo ? 30 : 0);
+            return { width, height: 36 };
+        }
+        if ((!isOwner && !state.demo) || D.selectEmptyState(state)) return { width: WINDOW_WIDTH, height: MESSAGE_HEIGHT };
+        const rows = D.selectRows(state);
+        const extra = state.demo || state.connection.state === "stale" || state.connection.degraded.length ? 38 : 0;
+        return { width: WINDOW_WIDTH, height: Math.min(OVERVIEW_HEIGHT_MAX, OVERVIEW_CHROME + extra + rows.length * OVERVIEW_ROW) };
+    }
+
+    function showAt(size, target, release) {
+        position = place(area, size, target, release);
+        lastWindowHeight = size.height;
+        lastWidth = size.width;
+        Windows.Open(WINDOW_PRIMARY, { ...size, x: position.x, y: position.y });
+    }
+
+    function dragGrip(event) {
+        if (disposed || !position || !event) return;
+        if (event.phase === "down") {
+            drag = { width: lastWidth, height: lastWindowHeight };
             return;
         }
-        if (key === screenKey) return;
-        screenKey = key;
-        if (transitionTimer) {
-            transitionTimer.cancel();
-            transitionTimer = null;
+        if (!drag) return;
+        if (event.cancelled) { drag = null; return; }
+        if (event.phase === "move") {
+            const x = position.x + (event.dx || 0);
+            const y = position.y + (event.dy || 0);
+            if (x !== position.x || y !== position.y) showAt(drag, { x, y }, false);
+        } else if (event.phase === "up") {
+            drag = null;
+            showAt(windowSize(), position, true);
+            placementStore.Set(position);
         }
-        transitionProgress = 0;
-        const started = System.Now();
-        const step = () => {
-            transitionTimer = null;
-            if (disposed) return;
-            const t = Math.min(1, (System.Now() - started) / 180);
-            transitionProgress = t >= 1 ? 1 : 1 - Math.pow(1 - t, 3);
-            if (t < 1) transitionTimer = schedule(0.024, step);
-            schedulePublish(true);
-        };
-        transitionTimer = schedule(0.024, step);
-    }
-
-    function desiredWindowHeight() {
-        if (state.preferences.compact) return 44;
-        const level = state.ui.level;
-        if (level === "run" || level === "review" || level === "picker") return DETAIL_HEIGHT;
-        if (!isOwner && !state.demo) return MESSAGE_HEIGHT;
-        if (D.selectEmptyState(state)) return MESSAGE_HEIGHT;
-        const rows = D.selectRows(state);
-        return Math.min(OVERVIEW_HEIGHT_MAX, OVERVIEW_CHROME + Math.max(1, rows.length) * OVERVIEW_ROW);
-    }
-
-    function windowOptions() {
-        return { width: WINDOW_WIDTH, height: desiredWindowHeight() };
     }
 
     function windowFocused(id) {
@@ -1035,15 +1039,15 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
-    function applyWindowHeight(force) {
+    function applyWindowSize(force) {
         if (disposed) return;
         if (!Windows.IsOpen(WINDOW_PRIMARY)) return;
-        const height = desiredWindowHeight();
-        if (height === lastWindowHeight) return;
+        if (drag) return;
+        const size = windowSize();
+        if (size.height === lastWindowHeight && size.width === lastWidth) return;
         if (!force && !windowFocused(WINDOW_PRIMARY)) return;
-        lastWindowHeight = height;
         try {
-            Windows.Open(WINDOW_PRIMARY, { width: WINDOW_WIDTH, height });
+            showAt(size, position, false);
         } catch (error) {
             lastWindowHeight = null;
         }
@@ -1051,9 +1055,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function openPerchWindow() {
         if (Windows.IsOpen(WINDOW_PRIMARY)) return;
-        const options = windowOptions();
-        lastWindowHeight = options.height;
-        Windows.Open(WINDOW_PRIMARY, options);
+        showAt(windowSize(), position, false);
     }
 
     function togglePerchWindow() {
@@ -1070,7 +1072,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const next = Boolean(value);
         if (state.preferences[name] === next) return;
         dispatch({ type: "SET_PREFERENCE", name, value: next }, { immediate: true });
-        if (name === "compact") applyWindowHeight(true);
+        if (name === "compact") applyWindowSize(true);
     }
 
     function toggleDemo() {
@@ -1383,6 +1385,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     const actions = {
+        dragGrip,
         back() {
             dispatch({ type: "BACK", now: System.Now() }, { immediate: true, persist: false });
         },
@@ -1530,7 +1533,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 writeReason: "Another OpenCode window owns monitoring.",
                 canOpenLink: false,
                 linkNotice: null,
-                transition: { key: screenKey, progress: transitionProgress },
+                transition: { key: currentScreenKey() },
             };
         }
         const rows = D.selectRows(state);
@@ -1555,7 +1558,7 @@ module.exports = plugin.defineWindow((ctx) => {
             writeReason: gate.reason,
             canOpenLink,
             linkNotice: state.ui.linkNotice,
-            transition: { key: screenKey, progress: transitionProgress },
+            transition: { key: currentScreenKey() },
         };
     }
 
@@ -1573,9 +1576,9 @@ module.exports = plugin.defineWindow((ctx) => {
         id: WINDOW_PRIMARY,
         title: "Perch",
         width: WINDOW_WIDTH,
-        height: desiredWindowHeight(),
-        minWidth: 320,
-        minHeight: 44,
+        height: windowSize().height,
+        minWidth: 130,
+        minHeight: 36,
         resizable: false,
         alwaysOnTop: true,
         frameless: true,
@@ -1583,9 +1586,35 @@ module.exports = plugin.defineWindow((ctx) => {
         clickThrough: false,
         render: (view, props) => renderPerch(view, props, WINDOW_PRIMARY),
         onClose: () => {
+            drag = null;
             lastWindowHeight = null;
         },
     });
+
+    ctx.AddCommand({
+        id: "reset-position",
+        title: "Perch: Reset position",
+        run: () => {
+            drag = null;
+            showAt(windowSize(), null, true);
+            placementStore.Set(position);
+        },
+    });
+
+    if (area.width && area.height) {
+        for (const side of ["top-left", "top-right", "bottom-left", "bottom-right"]) {
+            ctx.AddCommand({
+                id: "dock-" + side,
+                title: "Perch: Move to " + side,
+                description: "Keep this corner fixed when Perch expands",
+                run: () => {
+                    drag = null;
+                    showAt(windowSize(), { x: area.x, y: area.y, right: side.endsWith("right"), bottom: side.startsWith("bottom") }, true);
+                    placementStore.Set(position);
+                },
+            });
+        }
+    }
 
     const demoTitle = "Perch: Toggle simulated demo";
     ctx.AddCommand({
@@ -1733,7 +1762,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (Windows && Windows.Changed && typeof Windows.Changed.Connect === "function") {
             const conn = Windows.Changed.Connect(() => {
                 if (disposed) return;
-                applyWindowHeight(false);
+                applyWindowSize(false);
             });
             if (conn) editorConnections.push(conn);
         }
@@ -1789,10 +1818,6 @@ module.exports = plugin.defineWindow((ctx) => {
         if (publishTimer) {
             publishTimer.cancel();
             publishTimer = null;
-        }
-        if (transitionTimer) {
-            transitionTimer.cancel();
-            transitionTimer = null;
         }
         if (notifyTimer) {
             notifyTimer.cancel();

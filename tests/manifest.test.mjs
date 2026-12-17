@@ -18,7 +18,7 @@ test("plugin.toml parses and satisfies the pinned contract 1.21 schema", () => {
     assert.ok(!manifest.capabilities.includes("process"));
     assert.ok(!manifest.capabilities.includes("terminal"));
     assert.ok(!manifest.capabilities.includes("workspace-write"));
-    assert.deepEqual(manifest.stores.map((s) => s.name).sort(), ["pinned", "preferences"]);
+    assert.deepEqual(manifest.stores.map((s) => s.name).sort(), ["pinned", "placement", "preferences"]);
 });
 
 test("schema validation rejects unknown keys, bad ids and duplicate capabilities", () => {
