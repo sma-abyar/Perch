@@ -1673,9 +1673,9 @@ module.exports = plugin.defineWindow((ctx) => {
         // editor signals optional
     }
     try {
-        const conn = prefsStore.Changed.Connect((value) => {
+        const conn = prefsStore.Changed.Connect(() => {
             if (disposed) return;
-            const norm = D.normalizePreferences(value);
+            const norm = D.normalizePreferences(prefsStore.Get());
             for (const name of ["quiet", "compact", "framed"]) {
                 if (state.preferences[name] !== norm[name]) {
                     dispatch({ type: "SET_PREFERENCE", name, value: norm[name] }, { persist: false, immediate: true });
@@ -1683,9 +1683,10 @@ module.exports = plugin.defineWindow((ctx) => {
             }
         });
         if (conn) editorConnections.push(conn);
-        const pinsConn = pinsStore.Changed.Connect((value) => {
+        const pinsConn = pinsStore.Changed.Connect(() => {
             if (disposed) return;
-            dispatch({ type: "PIN_SET", pins: D.normalizePins(value) }, { persist: false, immediate: true });
+            const pins = D.normalizePins(pinsStore.Get());
+            dispatch({ type: "PIN_SET", pins }, { persist: false, immediate: true });
         });
         if (pinsConn) editorConnections.push(pinsConn);
     } catch (error) {

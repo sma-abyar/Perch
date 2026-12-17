@@ -13,10 +13,12 @@ test("plugin.toml parses and satisfies the pinned contract 1.21 schema", () => {
     assert.equal(manifest.contract, "1.21");
     assert.equal(manifest.entry, "init.js");
     assert.ok(manifest.capabilities.includes("windows"));
+    assert.ok(manifest.capabilities.includes("server-write"));
     assert.ok(!manifest.capabilities.includes("network"));
     assert.ok(!manifest.capabilities.includes("process"));
     assert.ok(!manifest.capabilities.includes("terminal"));
     assert.ok(!manifest.capabilities.includes("workspace-write"));
+    assert.deepEqual(manifest.stores.map((s) => s.name).sort(), ["pinned", "preferences"]);
 });
 
 test("schema validation rejects unknown keys, bad ids and duplicate capabilities", () => {

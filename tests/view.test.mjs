@@ -92,6 +92,21 @@ function allText(node) {
         .join("|");
 }
 
+function actionNodeText(n) {
+    if (!n || !n.props || n.props.role !== "button") return "";
+    if (typeof n.children?.[0] === "string") return n.children[0];
+    if (n.children?.[0] && n.children[0].type === "text") return n.children[0].children?.[0] || "";
+    return "";
+}
+
+function actionNodes(tree, text) {
+    return allNodes(tree).filter((n) => n.props && n.props.role === "button" && (n.props.label === text || actionNodeText(n) === text));
+}
+
+function findButton(tree, text) {
+    return actionNodes(tree, text)[0] || null;
+}
+
 function modelFor(state, extras = {}) {
     return {
         state,
@@ -151,7 +166,7 @@ test("compact overview collapses to header, five marks and accessible summary", 
     const text = allText(tree);
     assert.match(text, /2 running/);
     assert.match(text, /1 needs review/);
-    assert.match(text, /Expand/);
+    assert.ok(findButton(tree, "Expand overview"), "compact header has an Expand overview control");
     const nodes = allNodes(tree);
     const root = nodes[0];
     assert.match(String(root.props.label || ""), /2 running/);
@@ -203,9 +218,8 @@ test("permission review shows full command and scope, allow once/deny, no autofo
     assert.match(text, /Run command in billing\//);
     assert.match(text, /npm test\*/);
     assert.match(text, /cwd/);
-    const buttons = allNodes(tree).filter((n) => n.type === "button");
-    const deny = buttons.find((n) => n.props.text === "Deny");
-    const allow = buttons.find((n) => n.props.text === "Allow once");
+    const deny = findButton(tree, "Deny");
+    const allow = findButton(tree, "Allow once");
     assert.ok(deny && allow);
     assert.ok(!("autofocus" in allow.props) && !("autofocus" in deny.props));
     assert.equal(allow.props.disabled, false);
@@ -223,8 +237,7 @@ test("permission review shows full command and scope, allow once/deny, no autofo
     assert.ok(!text.includes("Deny"));
     // offline disables actions and explains
     tree = view.render(fakeView(), modelFor(s, { writable: false, writeReason: "OpenCode is offline." }), actions, { width: 376, height: 320 });
-    const offlineButtons = allNodes(tree).filter((n) => n.type === "button");
-    assert.equal(offlineButtons.find((n) => n.props.text === "Allow once").props.disabled, true);
+    assert.equal(findButton(tree, "Allow once").props.disabled, true);
     assert.match(allText(tree), /OpenCode is offline/);
 });
 
@@ -241,14 +254,14 @@ test("review shows checking/sending/resolved states without actions", () => {
     const { actions } = fakeActions();
     let tree = view.render(fakeView(), modelFor(s), actions, { width: 376, height: 320 });
     assert.match(allText(tree), /Checking status/);
-    assert.ok(!allNodes(tree).some((n) => n.type === "button" && (n.props.text === "Allow once" || n.props.text === "Deny")));
+    assert.ok(!findButton(tree, "Allow once") && !findButton(tree, "Deny"));
     s = D.reduce(s, { type: "REVIEW_STATUS", status: "sending" });
     tree = view.render(fakeView(), modelFor(s), actions, { width: 376, height: 320 });
     assert.match(allText(tree), /Sending/);
     s = D.reduce(s, { type: "REVIEW_RESULT", key, binding, kind: "accepted", decision: "once", now: NOW + 2 });
     tree = view.render(fakeView(), modelFor(s), actions, { width: 376, height: 320 });
     assert.match(allText(tree), /Allowed once/);
-    assert.ok(!allNodes(tree).some((n) => n.type === "button" && n.props.text === "Allow once"));
+    assert.ok(!findButton(tree, "Allow once"));
 });
 
 test("form review offers safe question summary and handoff, never allow/deny", () => {
@@ -317,7 +330,7 @@ test("picker shows search field, pinned count, disabled pin at limit and load mo
     const fields = allNodes(tree).filter((n) => n.type === "field");
     assert.equal(fields.length, 1);
     assert.equal(fields[0].props.placeholder, "Search sessions");
-    const pinButtons = allNodes(tree).filter((n) => n.type === "button" && n.props.text === "Pin");
+    const pinButtons = actionNodes(tree, "Pin");
     assert.ok(pinButtons.every((b) => b.props.disabled === true), "pin disabled at limit");
 });
 
@@ -348,7 +361,7 @@ test("review next control cycles manually and success completion shows green out
     const { view } = makeView();
     const { actions } = fakeActions();
     let tree = view.render(fakeView(), modelFor(s, { writable: true }), actions, { width: 376, height: 320 });
-    const next = allNodes(tree).find((n) => n.type === "button" && n.props.text === "Next");
+    const next = findButton(tree, "Next");
     assert.ok(next);
     assert.match(allText(tree), /1 of 2/);
     s = D.reduce(s, { type: "REVIEW_NEXT", now: NOW + 1 });

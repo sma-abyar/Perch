@@ -180,8 +180,19 @@ function allText(node) {
         .join("|");
 }
 
+function actionNodeText(n) {
+    if (!n || !n.props || n.props.role !== "button") return "";
+    if (typeof n.children?.[0] === "string") return n.children[0];
+    if (n.children?.[0] && n.children[0].type === "text") return n.children[0].children?.[0] || "";
+    return "";
+}
+
+function actionNodes(tree, text) {
+    return allNodes(tree).filter((n) => n.props && n.props.role === "button" && (n.props.label === text || actionNodeText(n) === text));
+}
+
 function findButton(tree, text) {
-    return allNodes(tree).find((n) => n.type === "button" && n.props.text === text) || allNodes(tree).find((n) => n.type === "button" && n.props.label === text);
+    return actionNodes(tree, text)[0] || null;
 }
 
 function makeBackend(initial = {}) {
@@ -310,7 +321,7 @@ function createHost(backend, opts = {}) {
                 Set: (next) => {
                     if (JSON.stringify(next) === JSON.stringify(value)) return;
                     value = next;
-                    changed.Fire(value);
+                    changed.Fire();
                 },
                 Version: () => changed.Version(),
                 Changed: changed,
@@ -660,7 +671,7 @@ test("review double click writes once, leaves other request, conflict writes onc
     assert.deepEqual(backend.replies[0].options, { server: "local", directory: "C:\\Billing", timeout: 5 });
     tree = host.render();
     assert.match(allText(tree), /Allowed once/);
-    assert.ok(!allNodes(tree).some((n) => n.type === "button" && n.props.text === "Allow once"));
+    assert.ok(!findButton(tree, "Allow once"));
     // other request remains reachable
     tree = host.render();
     const back = findButton(tree, "All sessions") || allNodes(tree).find((n) => n.props && n.props.key === "all-sessions");
@@ -736,12 +747,10 @@ test("monitor-only and stale stream disable writes without sending POST; remote 
     let allow = findButton(tree, "Allow once");
     assert.equal(allow.props.disabled, true);
     assert.match(allText(tree), /read-only|disabled/i);
-    allow.props.onPress({});
-    await host.task.flush();
+    assert.equal(typeof allow.props.onPress, "undefined", "disabled control takes no presses");
     assert.equal(backend.replies.length, 0);
     // return to overview and go stale: decisions disabled while offline
-    tree = host.render();
-    findButton(tree, "All sessions").props.onPress({});
+    findButton(tree, "Back").props.onPress({});
     host.server.canWrite = true;
     host.openWindows.add("perch");
     host.signals.connected.Fire(false);
@@ -752,12 +761,11 @@ test("monitor-only and stale stream disable writes without sending POST; remote 
     assert.match(allText(tree), /Offline|offline/);
     allow = findButton(tree, "Allow once");
     assert.equal(allow.props.disabled, true);
-    allow.props.onPress({});
+    assert.equal(typeof allow.props.onPress, "undefined");
     await host.task.flush();
     assert.equal(backend.replies.length, 0);
     // back to overview, reconnect -> resnapshot enables a fresh review
-    tree = host.render();
-    findButton(tree, "All sessions").props.onPress({});
+    findButton(tree, "Back").props.onPress({});
     host.signals.connected.Fire(true);
     await host.task.flush();
     tree = host.render();
@@ -884,6 +892,63 @@ test("unavailable, unauthorized, malformed and empty states recover via Retry an
     assert.ok(!/SIMULATED/.test(text));
 });
 
+test("form created notifies safely, never submits answers, and falls back to Copy session ID", async () => {
+    const backend = makeBackend({ sessions: [makeRawSession("s1", "C:\\Project")], permissions: {}, forms: {} });
+    const host = createHost(backend);
+    host.tabs.nextResult = null;
+    await boot(host);
+    host.emit("form.created", { form: { id: "f1", sessionID: "s1", title: "Choose <b>option</b>", fields: [{ key: "a", label: "First question" }] }, eventLocation: { directory: "C:\\Project" } });
+    await host.task.advance(200);
+    assert.equal(host.notifications.calls.length, 1);
+    assert.match(host.notifications.calls[0].title, /Review needed/);
+    let tree = host.render();
+    assert.match(allText(tree), /1 needs review/);
+    allNodes(tree).find((n) => n.props && n.props.key === "review-link").props.onPress({});
+    tree = host.render();
+    const text = allText(tree);
+    assert.match(text, /Answer needed/);
+    assert.match(text, /Choose <b>option<\/b>/);
+    assert.ok(!findButton(tree, "Allow once") && !findButton(tree, "Deny"));
+    findButton(tree, "Answer in OpenCode").props.onPress({});
+    await host.task.flush();
+    tree = host.render();
+    assert.match(allText(tree), /Copied session ID|Copy the session ID|couldn't open/i);
+    assert.match(allText(host.render()), /couldn't open|Copy the session ID/i);
+    findButton(tree, "Copy session ID").props.onPress({});
+    assert.deepEqual(host.system.copies, ["s1"]);
+    assert.equal(backend.calls.filter((c) => c.method === "POST").length, 0);
+    host.emit("form.cancelled", { id: "f1", sessionID: "s1", eventLocation: { directory: "C:\\Project" } });
+    await host.task.flush();
+    assert.match(allText(host.render()), /Resolved elsewhere/);
+    assert.equal(backend.calls.filter((c) => c.method === "POST").length, 0);
+});
+
+test("store Changed has no payload: settings stay, compact toggles render and persist", async () => {
+    const backend = makeBackend({ sessions: [makeRawSession("run1", "C:\\A", { title: "One", busy: NOW - 1000 })], permissions: {} });
+    const host = createHost(backend);
+    await boot(host);
+    host.command("toggle").run();
+    let tree = host.render();
+    const compactBtn = findButton(tree, "Compact overview");
+    assert.ok(compactBtn);
+    compactBtn.props.onPress({});
+    await host.task.flush();
+    assert.equal(host.storeValue("preferences", {}).Get().compact, true);
+    tree = host.render();
+    assert.ok(findButton(tree, "Expand overview"));
+    assert.equal(host.windows[0].height, 320);
+    const opensAfterCompact = host.windowCalls.filter((c) => c.op === "open" && c.id === "perch");
+    assert.equal(opensAfterCompact.length, 2);
+    assert.equal(opensAfterCompact[opensAfterCompact.length - 1].options.height, 44);
+    // expand back
+    findButton(tree, "Expand overview").props.onPress({});
+    await host.task.flush();
+    tree = host.render();
+    assert.match(allText(tree), /1 running/);
+    assert.equal(host.storeValue("preferences", {}).Get().compact, false);
+    assert.equal(host.windowCalls[host.windowCalls.length - 1].options.height, 320);
+});
+
 test("picker pages, guards repeated cursor, search and pin limit five", async () => {
     const sessions = [];
     for (let i = 0; i < 6; i += 1) sessions.push(makeRawSession("s" + i, "C:\\P" + i, { title: "Same " + i, outcome: "succeeded", idle: NOW - i }));
@@ -899,7 +964,7 @@ test("picker pages, guards repeated cursor, search and pin limit five", async ()
     // pin five sessions via picker buttons
     for (let i = 0; i < 5; i += 1) {
         tree = host.render("perch");
-        const pins = allNodes(tree).filter((n) => n.type === "button" && n.props.text === "Pin");
+        const pins = actionNodes(tree, "Pin");
         if (!pins.length) {
             const loadMore = findButton(tree, "Load more");
             assert.ok(loadMore);
@@ -907,14 +972,14 @@ test("picker pages, guards repeated cursor, search and pin limit five", async ()
             await host.task.flush();
             tree = host.render("perch");
         }
-        const pin = allNodes(host.render("perch")).filter((n) => n.type === "button" && n.props.text === "Pin").find((b) => !b.props.disabled);
+        const pin = actionNodes(host.render("perch"), "Pin").find((b) => !b.props.disabled);
         assert.ok(pin, "pin button available for " + i);
         pin.props.onPress({});
         await host.task.flush();
     }
     tree = host.render("perch");
     assert.match(allText(tree), /5\/5 pinned/);
-    const disabledPins = allNodes(tree).filter((n) => n.type === "button" && n.props.text === "Pin");
+    const disabledPins = actionNodes(tree, "Pin");
     assert.ok(disabledPins.length === 0 || disabledPins.every((b) => b.props.disabled === true));
     const stored = host.storeValue("pinned", []).Get();
     assert.equal(stored.length, 5);

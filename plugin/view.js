@@ -32,7 +32,7 @@ function createView(ui) {
         h: 44,
         px: 14,
         align: "center",
-        gap: 8,
+        gap: 6,
         shrink: false,
     });
 
@@ -102,7 +102,42 @@ function createView(ui) {
     }
 
     function buttonNode(spec) {
-        return ui.button(spec);
+        const small = spec.size === "small";
+        const ghost = spec.variant === "ghost";
+        const text = spec.text || "";
+        const disabled = spec.disabled === true;
+        const props = {
+            key: spec.key,
+            role: "button",
+            focusable: true,
+            label: spec.label || text || spec.key || "Action",
+            h: small ? 26 : 34,
+            px: small ? 10 : 16,
+            radius: small ? 13 : 17,
+            align: "center",
+            justify: "center",
+            hover: C.hover,
+            press: C.press,
+            hoverTransition: 0.16,
+            color: C.text,
+            disabled,
+            opacity: disabled ? 0.5 : 1,
+            cursor: disabled ? "not-allowed" : "pointer",
+        };
+        if (!ghost) {
+            props.border = C.outline;
+            props.borderWidth = 1;
+        }
+        if (!disabled && typeof spec.onPress === "function") props.onPress = spec.onPress;
+        return ui.box(props, [
+            ui.text(text, {
+                size: small ? 12 : 13,
+                weight: "medium",
+                color: ghost ? C.secondary : C.text,
+                noWrap: true,
+                dir: "auto",
+            }),
+        ]);
     }
 
     function backButton(view, actions, label) {
@@ -146,29 +181,31 @@ function createView(ui) {
         }
         if (compact) {
             for (const mark of header.marks) {
-                children.push(glyphNode(mark.glyph, stateColor(mark.state), mark.label, { size: 12, w: 14 }));
+                children.push(glyphNode(mark.glyph, stateColor(mark.state), mark.label, { size: 12, w: 12 }));
             }
         }
         children.push(ui.spacer());
         if (state.demo) {
-            children.push(textNode("SIMULATED", { size: 11, weight: "semibold", color: C.review, label: "Simulated data" }));
+            children.push(textNode("SIM", { size: 11, weight: "semibold", color: C.review, label: "Simulated data" }));
         }
-        children.push(textNode(conn.glyph, { size: 12, color: conn.color, label: conn.label }));
+        if (!compact) children.push(textNode(conn.glyph, { size: 12, color: conn.color, label: conn.label }));
         children.push(
             buttonNode({
                 key: compact ? "expand" : "compact",
-                text: compact ? "Expand" : "Compact",
+                text: compact ? "▸" : "▾",
+                label: compact ? "Expand overview" : "Compact overview",
                 variant: "ghost",
                 size: "small",
                 onPress: view.Handler(() => actions.toggleCompact()),
             })
         );
-        const summary = `Perch overview: ${header.running} running, ${header.review} needs review`;
+        const summary = `Perch overview: ${header.running} running, ${header.review} needs review${compact ? ", " + (state.demo ? "simulated" : conn.label) : ""}`;
         return ui.row(
             {
                 ...HEADER,
                 key: "header",
                 h: compact ? 44 : 44,
+                gap: compact ? 4 : 6,
                 label: summary,
             },
             children
@@ -219,8 +256,8 @@ function createView(ui) {
             glyphNode(row.glyph, color, row.stateLabel, { size: 14 }),
             textNode(row.project, { w: 104, size: 13, weight: "medium", color: C.text, truncate: true, dir: "auto" }),
             ui.col({ grow: 1, gap: 0, shrink: true, minW: 0 }, middle),
-            textNode(elapsed, { w: 42, size: 12, color: C.secondary, tabular: true, textAlign: "right", label: elapsed ? `${row.stateLabel} ${elapsed}` : row.stateLabel }),
-            textNode("›", { w: 14, size: 14, color: C.secondary, textAlign: "right" }),
+            textNode(elapsed, { w: 42, size: 12, color: C.secondary, tabular: true, textAlign: "end", label: elapsed ? `${row.stateLabel} ${elapsed}` : row.stateLabel }),
+            textNode("›", { w: 14, size: 14, color: C.secondary, textAlign: "end" }),
         ];
         return ui.row(
             {

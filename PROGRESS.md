@@ -4,38 +4,94 @@ Resume here after context loss. Plan: `PLAN.md`; design: `DESIGN.md`; compatibil
 
 ## Current state
 
-- Branch: `perch-implementation` (created from `main` at `3899a1d`; work is never committed to main by this run).
-- Baseline host: OpenCode Desktop 2.6.0 on Windows, contract 1.21, bundled CLI `opencode v2.6.0`.
-- M0 in progress: compatibility record written, minimal plugin manifest/init created.
+- Branch: `perch-implementation` (created from `main` at `3899a1d`).
+- Plugin version: `0.1.0`, contract `1.21`, capabilities `["windows", "server-write"]`, stores `preferences`, `pinned`.
+- All milestones M0–M6 have implementation and automated evidence; gaps are listed below and in `docs/compatibility.md`.
 
 ## Milestones
 
-- [ ] M0 · Prove compatibility first
-  - [x] Probe run with PowerShell 7: `OpenCode 2.6.0`, `Session list OK`, `permission list OK`, `form list OK`, exit 0.
-  - [x] Sanitized wire shapes and pinned source mapping recorded in `docs/compatibility.md`.
-  - [x] Copy pinned `plugin.schema.json` to `schemas/plugin.schema.json`.
-  - [ ] Minimal plugin schema validation + real host load check (isolated profile).
-  - [ ] Window open/close/click-through/cleanup check (isolated profile).
-- [ ] M1 · Build a vertical slice
-- [ ] M2 · Keep five sessions accurate
-- [ ] M3 · Review requests safely
-- [ ] M4 · Window and notifications
-- [ ] M5 · Prove the behavior
-- [ ] M6 · Deliver
+### M0 · Prove compatibility first — complete (with recorded gaps)
 
-## Commands and evidence
+- [x] Ran `scripts/probe.ps1` with PowerShell 7 (temporary 7.4.6 copy; pwsh not installed system-wide): `OpenCode 2.6.0`, `Session list OK`, `permission list OK`, `form list OK`, exit 0.
+- [x] Sanitized live wire shapes (session list/detail, permission/form empty lists, location-scoped permission/form query with disposable temp directory, unauthenticated 401) recorded in `docs/compatibility.md`.
+- [x] Inspected pinned v2.6.0 source (commit `9399e28ed575268f8fedd04d790b7c32c0352b54`): route handlers, location middleware, API wire types, plugin client operations, host integration/request/event/window code; mapped pending/reply/form/tool/busy/retry/idle/terminal fields and assumptions.
+- [x] Pinned `plugin.schema.json` at `schemas/plugin.schema.json`; manifest validates in `tests/manifest.test.mjs` and `node scripts/validate.mjs`.
+- [x] Real host load with final manifest (`opencode-desktop --plugin-index --plugin-dir .\plugin --snap ... --no-local-server` with isolated `RUNE_DIRS_ROOT`): `plugin: perch 0.1.0 (contract 1.21, Dev, On)`, five commands listed, exit 0.
+- [x] Real overlay window in isolated real Desktop: title `Perch`, logical 376×320 (470×400 physical at 125%), visible, always-on-top frameless transparent overlay; minimize isolated Desktop main window kept Perch visible; real mouse click opened pending review and a second real click on Allow once changed the demo to `Allowed once`; `WM_CLOSE` closed the overlay while the process stayed alive.
+- [x] Clean-profile install probe: copied plugin to `<isolated-root>\data\rune-opencode\plugins\perch`; `--plugin-index` printed `Installed, Waiting for your OK` (first-run capability/trust gate) and no commands (not run before OK); deleting the folder and rerunning removed the `perch` line.
+- [x] Confirmed no legacy Electron `.cjs` error and no legacy `.cjs` file exists in the distributable.
 
-- `pwsh -NoProfile -File ./scripts/probe.ps1` (temporary PowerShell 7.4.6) → exit 0, see above.
-- `opencode-cli.exe --version` → `opencode v2.6.0`; `service status` → loopback URL.
-- `opencode-cli.exe api GET '/api/session?limit=1'` → data array + cursor; unauthenticated HTTP → 401.
-- `GET /api/permission/request?location[directory]=<encoded temp dir>` and `/api/form?...` → returned matching location with empty data.
+Gaps recorded for M0: no live pending permission/form existed read-only; real reply round-trip was exercised only in fake-host tests and demo-simulated UI; service identity across restart was not tested because stopping the user's live service is prohibited; UI acceptance of the trust prompt/reload/disable switch was not automated (install state and removal were verified; `--plugin-dir` runs trusted without prompt).
+
+### M1 · Build a vertical slice — complete
+
+- `plugin/domain.js`: pure reducer, keyed sessions/pending IDs, event schema validation, dedup, ordering, activity summaries, review binding/digest, notifications, demo.
+- `plugin/transport.js`: allowlisted local-only reads, paginated sessions, location-scoped permission/form reads, guarded single-use reply classification, event subscription helper, concurrency limit.
+- `plugin/view.js`: Rune UI for overview/compact/run/review/form/picker/empty/error states with explicit dark palette controls, accessibility labels, plain-text escaping, stationary footers and scrollable content.
+- `plugin/init.js`: window registration (primary + framed fallback), commands, settings page, stores, ownership lease, bootstrap subscribe-and-buffer, cursor paging, pinned/open detail refresh, pending reads across locations, dirty reconcile, polling/reconcile scheduling, notifications, review lock/verify/reply flow, picker paging/search, lifecycle cleanup.
+- `plugin/mode.js`: monitor-only packaging switch.
+- Fake-host demo is isolated from writes, explicitly labelled SIMULATED and never automatic.
+
+### M2 · Keep five sessions accurate — complete (automated + real demo)
+
+- Pinned max five, searchable cursor paging with repeated-cursor guard, pinned details refreshed outside pages, sixth pending reachable, all pending exposed even unpinned.
+- Child grouping with actual owner reply, same-title/different-project distinction, stable ordering/freeze during interaction, archived/historical idle excluded.
+- Buffered event bootstrap + dirty-key reconcile; token deltas ignored; malformed/unknown events trigger refresh; duplicate events deduped; generation/snapshot sequence discards obsolete completions.
+- Status priority pending > running > retrying > failed > interrupted > completed > idle > unknown; verified outcome only from fresh detail; idle alone stays idle; running timer never reset on repaint.
+- Stream disconnect marks stale/disabled; reconnect and visibility wake resnapshot before enabling actions; 30 s reconciliation; polling mode 3 s active / 10 s idle / 30 s inventory; bounded concurrency 2; 5 s request timeout; skip overlapping cycles; degraded coverage surfaced.
+- Idle CPU improvement: when no window is open or no running timer, ticks update state without redrawing.
+
+### M3 · Review requests safely — complete (automated + real demo)
+
+- Full scrollable plain-text review with tool/target/command/message/source/scope/metadata; control/bidi escaping; ambiguous scope hides decisions.
+- Binding tuple generation/location/owner/requestId/payload digest; lock on click; fresh pending read + full digest/field verification; changed/resolved/offline/stale invalidates review.
+- Exactly once POST with `{ decision: "once" }` or `{ decision: "reject" }`; never `"always"`; never persists allow rules; no automatic retry on timeout/unknown; conflict/resolved reconciles; focus stays on resolved item and never jumps to another approval.
+- Forms separate summary/hand-off, verified Tabs.Open fallback to Copy session ID, no form replies.
+- `server-write` capability, local/live/ready/health/CanWrite/generation prechecks, explicit `{server:"local"}` options, allowlisted routes, encoded IDs; monitor-only build disables replies.
+
+### M4 · Window and notifications — complete (automated + real demo)
+
+- Primary/framed window contributions, `Windows.IsOpen` before Open, commands and settings, compact/framed/quiet preferences via stores, ownership lease, lifecycle timer/signal cleanup.
+- Notifications aggregate simultaneous pending, once per pending key, once per verified terminal transition, initial history silent, reconnect suppress repeats, quiet suppresses notifications/announcements while badge/App.SetBadge persists; notification click never submits.
+- Real minimize isolated Desktop still left overlay visible; real click interaction, close overlay verified.
+- Work-area geometry unavailable in contract 1.21: host placement only, framed movable fallback for manual placement, stable scrollable height (no resize/reopen on events).
+
+### M5 · Prove the behavior — automated complete, hardware gaps recorded
+
+- `node --test`: 57 tests pass (domain, transport, view, fake-host init scenarios, manifest).
+- Scenarios covered: five-row overview counts; same-title projects + child blocked exact owner reply; double click/two requests/other client resolves first (at most one POST); timeout after server accepted (one POST, no replay, fresh snapshot removes); late snapshot/duplicate event/lost stream/resume; >50 sessions paging + pinned old run; no-service/401/empty/malformed distinct and recoverable; Persian/safe text + multiline/malicious plain text; quiet/restart-style badge freshness/no historical flood; forms no writes; demo isolated; monitor-only disabled; polling/reconnect/wake; compact toggle persists after host Store.Changed with no payload.
+- `node scripts/measure.mjs` (synthetic in-process Node reducer/selector over 20 changes): p50 0.895 ms, p95 2.559 ms, max 6.579 ms. This is **not** end-to-end Desktop frame latency; streaming/polling host targets are not measured on real hardware.
+- Real host screenshots captured with synthetic demo data in isolated profile at 125% scaling; see `docs/screenshots/`.
+
+Untested hardware/host: 30-minute CPU/memory/process-count idle measurement, focus while typing in another application, Windows scaling 150%/200%, negative monitor coordinates, monitor unplug, sleep/restart, minimized Desktop notification policy behavior beyond window visibility, and real live pending permission/form round-trip against the user's running service (prohibited writes to live sessions).
+
+### M6 · Deliver — complete (with release separation and gaps)
+
+- [x] `node --test`, manifest schema validation and packaging script pass.
+- [x] CI workflow `.github/workflows/ci.yml` runs tests, validation, synthetic measurement and package checks on Windows (no release publication).
+- [x] `scripts/package.ps1` builds `dist/perch-0.1.0.zip` and `dist/perch-0.1.0-monitor-only.zip` with root `plugin.toml`/`init.js`, local modules only, no `.cjs`, native binaries, credentials, fixtures or Node runtime files; writes `.sha256` checksums; validates both manifests against pinned schema.
+- [x] Final checksums recorded after final package build (see `dist/*.sha256`; values printed in final report):
+  - `dist/perch-0.1.0.zip` → `5a716701c0329e5f0cefbd4de8de62edb14cc24b86105933d4c97c55d8b2c96c`
+  - `dist/perch-0.1.0-monitor-only.zip` → `bd170ae1481a20c67fe31ee406694926c1fc062ebca4bc7bb0dc82132894c1df`
+- [x] Real isolated install state (`Waiting for your OK`) and removal verified; dev `--plugin-dir` load/commands verified.
+- [x] Setup, compatibility, screenshots, limitations, privacy, monitoring-only and uninstall documented in README/docs.
+- [x] No live approval round trip was performed on the user's real service; documented as a gap rather than claimed as verified.
+
+## Key commands and evidence
+
+```text
+pwsh -NoProfile -File ./scripts/probe.ps1                 -> OpenCode 2.6.0, lists OK, exit 0
+node --test                                                -> 57 pass, 0 fail
+node scripts/validate.mjs                                  -> manifest OK: perch 0.1.0 (contract 1.21)
+node scripts/measure.mjs                                   -> p50 0.895 ms, p95 2.559 ms, max 6.579 ms (synthetic)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -> both archives + checksums
+opencode-desktop --plugin-index --plugin-dir .\plugin ...   -> perch 0.1.0 (contract 1.21, Dev, On), 5 commands
+opencode-desktop --plugin-index (isolated installed folder) -> Installed, Waiting for your OK
+```
 
 ## Risks / gaps
 
-- Host `ServerEvent` does not expose top-level event id/created or populated `directory`; dedup uses host-observable fields + resnapshot (documented in `docs/compatibility.md`).
-- Service restart identity not tested (stopping live service is prohibited).
-- Real permission/form pending payload was not present read-only; validated against pinned schema and will be tested with synthetic fixtures + isolated environment.
-
-## Next step
-
-Validate minimal plugin manifest against pinned schema, then run `--plugin-index` in an isolated `RUNE_DIRS_ROOT` profile to confirm the plugin loads and contributes its window/command; then continue M1.
+- Live permission reply round trip and real forms hand-off against the running user service were not executed (no read/write side effects allowed on live user service/session); covered by fake-host/guarded-transport tests and simulated demo UI.
+- Trust prompt acceptance, Settings reload and disable switch were not automated in the isolated real profile; install state/removal and dev trusted load were verified.
+- Host real window frame latency, idle CPU/memory over 30 minutes, multi-monitor scaling/negative coordinates/unplug/sleep and notification behavior while minimized/quiet on real Desktop remain unmeasured/unverified.
+- Host contract 1.21 lacks event IDs/directory on `ServerEvent`, work-area geometry and dynamic resize; mitigations and stable-window fallback are documented.

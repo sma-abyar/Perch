@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test-and-package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Unit and integration tests
+        run: node --test
+      - name: Validate plugin manifest against pinned contract 1.21 schema
+        run: node scripts/validate.mjs
+      - name: Measure synthetic reducer latency
+        run: node scripts/measure.mjs
+      - name: Build and check distributable archives
+        shell: pwsh
+        run: ./scripts/package.ps1
+      - name: Upload archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: perch-0.1.0-archives
+          path: |
+            dist/perch-0.1.0.zip
+            dist/perch-0.1.0.zip.sha256
+            dist/perch-0.1.0-monitor-only.zip
+            dist/perch-0.1.0-monitor-only.zip.sha256

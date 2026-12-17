@@ -59,8 +59,22 @@ Baseline: OpenCode Desktop 2.6.0 on Windows, contract 1.21, plugin manifest sche
 - `Tabs.Open({ server: "local", sessionId })` is the only verified session link; when it returns null the UI offers Copy session ID and explains how to find the session in OpenCode.
 - Host `ServerEvent` delivery is scoped to the window's active server by the host event bus; explicit `{ server: "local" }` filters correctly, and periodic `RequestAsync({ server: "local" })` reconciliation keeps local data accurate even if a tab switches to a remote server.
 
-## Known unverified items at M0
+## Final host verification (M6)
 
-- No live pending permission/form existed during read-only diagnostics; request/reply and form shapes are validated against the pinned schema and synthetic fixtures, with guarded replies exercised in the fake-host tests and isolated test runs.
+- `node --test` → **57 tests pass** (reducer/domain, transport, view, fake-host controller and manifest schema tests).
+- `node scripts/validate.mjs` → `manifest OK: perch 0.1.0 (contract 1.21)`; the monitor-only manifest also validates.
+- `node scripts/measure.mjs` → synthetic in-process Node reducer/selector over 20 changes: p50 **0.895 ms**, p95 **2.559 ms**, max **6.579 ms**. This is not an end-to-end Desktop frame latency measurement.
+- Real host `--plugin-index --plugin-dir .\plugin --snap ... --reduced-motion --no-local-server` with isolated `RUNE_DIRS_ROOT`:
+  `plugin index: plugin: perch 0.1.0 (contract 1.21, Dev, On)` and commands `perch.toggle`, `perch.pin`, `perch.quiet`, `perch.status`, `perch.demo`; exit 0; no plugin error in stderr.
+- Real isolated overlay window (temporary test copy auto-opening the explicit SIMULATED demo): window title `Perch`, visible, logical 376×320 (physical 470×400 at Windows 125% scaling), topmost frameless transparent overlay; minimizing the isolated Desktop main window kept Perch visible; a real Win32 mouse click on the pending row opened review and a real click on `Allow once` produced the `Allowed once` state; `WM_CLOSE` closed the window while the process stayed alive. Demo made zero host reads/writes.
+- Screenshots captured from that real host run (cropped to the Perch window only): `docs/screenshots/*-demo.png`.
+- Clean-profile install check: copying the plugin to `<RUNE_DIRS_ROOT>\data\rune-opencode\plugins\perch` and running `--plugin-index` printed `plugin: perch 0.1.0 (contract 1.21, Installed, Waiting for your OK)` with no commands contributed (trust gate). Deleting that folder and rerunning removed the `perch` line.
+- Packaging: `scripts/package.ps1` built `dist/perch-0.1.0.zip` and `dist/perch-0.1.0-monitor-only.zip` with root `plugin.toml`/`init.js`/`mode.js`/`domain.js`/`transport.js`/`view.js`, no `.cjs`, native binary, Node runtime, credentials, tests or fixtures; `.sha256` files written.
+
+## Known unverified items
+
+- No live pending permission/form existed during read-only diagnostics; request/reply/form shapes are validated against the pinned schema, synthetic fixtures, guarded transport/fake-host tests and the explicit simulated UI. A live real-service approval round trip was **not** executed (would write to the user's real service/session).
 - Service identity across a restart was not checked (would require stopping the user's live service).
-- Install/removal in a clean Windows profile and real Desktop overlay interaction are verified with an isolated `RUNE_DIRS_ROOT` profile as milestones progress; results are recorded in `PROGRESS.md`.
+- Trust prompt click-through, Settings reload and disable switch were not automated in the isolated real profile; `--plugin-dir` trusted load, installed `Waiting for your OK` state and removal were verified.
+- Real Desktop frame latency, 30-minute idle CPU/memory/process count, focus while typing elsewhere, scaling 150%/200%, negative monitor coordinates, unplug/sleep/restart and notification behavior while minimized were not measured on real hardware; automated tests cover the state logic, polling/reconnect, stale/wake resnapshot and notification policy.
+- Host contract 1.21 lacks top-level event IDs/directory on `ServerEvent`, work-area geometry and dynamic resize; mitigations and stable-window fallback are documented above and in README.
