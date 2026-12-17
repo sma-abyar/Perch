@@ -62,6 +62,9 @@ module.exports = plugin.defineWindow((ctx) => {
     let position = saved && Number.isFinite(saved.x) ? saved : null;
     let drag = null;
     let lastWidth = null;
+    let reveal = null;
+    let revealTimer = null;
+    let reducedMotion = false;
     let publishTimer = null;
     let notifyTimer = null;
     let dirtyTimer = null;
@@ -1001,7 +1004,34 @@ module.exports = plugin.defineWindow((ctx) => {
         return { width: WINDOW_WIDTH, height: Math.min(OVERVIEW_HEIGHT_MAX, OVERVIEW_CHROME + extra + rows.length * OVERVIEW_ROW) };
     }
 
+    function stopReveal() {
+        if (revealTimer) revealTimer.cancel();
+        revealTimer = null;
+        reveal = null;
+    }
+
+    // Resize the native surface once. Only the clipped card moves after that.
+    function beginReveal(from, to) {
+        stopReveal();
+        reveal = { from, to, right: position.right, bottom: position.bottom, progress: 0 };
+        const start = System.Now();
+        const advance = () => {
+            revealTimer = null;
+            if (!reveal || disposed) return;
+            const t = Math.min(1, Math.max(0, (System.Now() - start) / 260));
+            if (reducedMotion || t >= 1) stopReveal();
+            else {
+                // Both endpoints have zero velocity, including after a slow resize frame.
+                reveal.progress = t * t * (3 - 2 * t);
+                revealTimer = schedule(0.016, advance);
+            }
+            changed.Fire();
+        };
+        revealTimer = schedule(0.016, advance);
+    }
+
     function showAt(size, target, release) {
+        stopReveal();
         position = place(area, size, target, release);
         lastWindowHeight = size.height;
         lastWidth = size.width;
@@ -1047,7 +1077,10 @@ module.exports = plugin.defineWindow((ctx) => {
         if (size.height === lastWindowHeight && size.width === lastWidth) return;
         if (!force && !windowFocused(WINDOW_PRIMARY)) return;
         try {
+            const from = { width: lastWidth, height: lastWindowHeight };
+            const expanding = from.height === 36 && size.height > 36 && !reducedMotion;
             showAt(size, position, false);
+            if (expanding) beginReveal(from, size);
         } catch (error) {
             lastWindowHeight = null;
         }
@@ -1060,6 +1093,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function togglePerchWindow() {
         if (Windows.IsOpen(WINDOW_PRIMARY)) {
+            stopReveal();
             lastWindowHeight = null;
             Windows.Close(WINDOW_PRIMARY);
         } else {
@@ -1566,9 +1600,10 @@ module.exports = plugin.defineWindow((ctx) => {
         // Read the signal so the host invalidates this surface; keep the returned tree reconciled
         // directly instead of behind a Memo so keyed presence transitions can play.
         changed.Version();
+        reducedMotion = Boolean(view.reducedMotion);
         const ownedElsewhere = !isOwner && !state.demo;
-        const model = buildModel(ownedElsewhere);
-        return viewRenderer.render(view, model, actions, props);
+        const card = viewRenderer.render(view, buildModel(ownedElsewhere), actions, props);
+        return viewRenderer.revealCard(card, reducedMotion ? null : reveal);
     }
 
     // One frameless floating window; the native OS frame would add unwanted titlebar chrome.
@@ -1586,6 +1621,7 @@ module.exports = plugin.defineWindow((ctx) => {
         clickThrough: false,
         render: (view, props) => renderPerch(view, props, WINDOW_PRIMARY),
         onClose: () => {
+            stopReveal();
             drag = null;
             lastWindowHeight = null;
         },

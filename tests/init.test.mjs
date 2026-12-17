@@ -510,7 +510,7 @@ function createHost(backend, opts = {}) {
     }
     function render(id = "perch") {
         const spec = windows.find((w) => w.id === id) || windows[0];
-        return spec.render(fakeView(), { id: spec.id, title: spec.title, focused: true, width: spec.width, height: spec.height });
+        return spec.render({ ...fakeView(), reducedMotion: Boolean(opts.reducedMotion) }, { id: spec.id, title: spec.title, focused: true, width: spec.width, height: spec.height });
     }
     function load() {
         const origLoad = Module._load;
@@ -1150,6 +1150,32 @@ test("compact session button opens full-sized details and back restores the stri
     mark.props.onPress({});
     assert.equal(last().height, 320);
     assert.equal(last().width, 376);
-    allNodes(host.render())[0].props.onKey({keyName:"Escape"});
+    allNodes(host.render()).find(n => n.props.key === "perch-root").props.onKey({keyName:"Escape"});
     assert.equal(last().height, 36);
+    await host.task.advance(250);
+    assert.equal(last().height, 36);
+    assert.equal(host.render().children[0].props.clip, false);
+});
+
+test("expansion reveals a stable card with one native resize and honors reduced motion", async () => {
+    for (const reducedMotion of [false, true]) {
+        const host = createHost(makeBackend({ sessions: [makeRawSession("one", "C:\\One", {busy: NOW - 2000})], permissions: {} }), { reducedMotion });
+        await boot(host);
+        findButton(host.render(), "Compact overview").props.onPress({});
+        const before = host.windowCalls.length;
+        findButton(host.render(), "Expand overview").props.onPress({});
+        const mask = () => allNodes(host.render()).find(n => n.props.key === "reveal-mask");
+        assert.equal(mask().props.clip, !reducedMotion);
+        if (!reducedMotion) {
+            assert.equal(mask().props.h, 36);
+            await host.task.advance(48);
+            assert.ok(mask().props.h < 46, "first frame after a delayed resize should not jump halfway");
+            await host.task.advance(32);
+            assert.ok(mask().props.h > 36 && mask().props.h < 92);
+            assert.equal(mask().children[0].props.w, 376);
+        }
+        await host.task.advance(240);
+        assert.equal(mask().props.clip, false);
+        assert.equal(host.windowCalls.length, before + 1);
+    }
 });

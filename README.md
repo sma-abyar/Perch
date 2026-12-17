@@ -14,7 +14,7 @@ A floating Rune window plugin for **OpenCode Desktop 2.6.0-2.6.1 on Windows** (p
 - Child sessions are grouped under their parent row with a child label; a pending request always replies to its actual owner session and never double-counts the parent.
 - Pins up to five sessions with a searchable, cursor-paginated picker. Pinned details are refreshed even when they fall outside a session page.
 - Shows verified turn outcomes: green success only after a fresh session detail read confirms `outcome = succeeded`; idle alone stays idle, and a finished tool call does not mark a turn complete.
-- Rune handles screen fades, layout, hover and activity indicators. Reduced motion disables these effects.
+- Opening the strip reveals the card from its anchored corner over 260 ms with a single native resize. Rune handles layout, hover and activity indicators. Reduced motion disables these effects.
 - The compact strip is 36 logical points tall. Hover over a mark for the project and state, click it to open details or review. The overview shows elapsed time for running work and age for finished work.
 - Review bubbles: shows the full tool, target/command, message, source, scope patterns and metadata in a scrollable plain-text view. Ambiguous scope disables the decision and directs the user to OpenCode.
 - Replies use only single-use **Allow once** (`decision: "once"`) or **Deny** (`decision: "reject"`). Each review is bound to connection generation, location, owner session, request ID and a digest of the displayed payload. It is locked on click, re-fetched and verified field by field, then submitted at most once. Never persists allow rules; never automatically retries a timeout.
@@ -123,7 +123,7 @@ node scripts/measure.mjs
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
 ```
 
-- `node --test` runs 67 pure-JS, fake-host and view tests (`tests/`), including reduced-motion suppression, native transition keys, placement, two-hour expiry, content-sized window height and automatic frameless window opening.
+- `node --test` runs 68 pure-JS, fake-host and view tests (`tests/`), including reduced-motion suppression, native transition keys, placement, two-hour expiry, content-sized window height and automatic frameless window opening.
 - `node scripts/validate.mjs` validates `plugin/plugin.toml` against the pinned contract 1.21 schema in `schemas/plugin.schema.json`.
 - `scripts/package.ps1` validates manifests, rejects forbidden files (`.cjs`, native binaries, Node runtime files, tests, credentials), builds `dist/perch-0.2.0.zip` and `dist/perch-0.2.0-monitor-only.zip`, and writes `.sha256` files.
 - CI (`.github/workflows/ci.yml`) runs tests, schema validation, synthetic measurement and packaging on Windows; it does not publish a release.

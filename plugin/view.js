@@ -890,7 +890,23 @@ function createView(ui) {
         return renderOverview(viewArg, model, actions);
     }
 
-    return { render, colors: C };
+    function revealCard(card, frame) {
+        // Preserve this tree after the last frame to avoid replaying enter effects.
+        const { from, to, right, bottom, progress } = frame || { progress: 1 };
+        const w = frame ? Math.round(from.width + (to.width - from.width) * progress) : "full";
+        const h = frame ? Math.round(from.height + (to.height - from.height) * progress) : "full";
+        const anchor = { align: right ? "end" : "start", justify: bottom ? "end" : "start" };
+        // Keep the inner layout at final size so labels never rewrap during expansion.
+        return ui.col({ key: "reveal-anchor", w: "full", h: "full", ...anchor }, [
+            ui.col({ key: "reveal-mask", w, h, shrink: false, clip: Boolean(frame), radius: 20,
+                fill: frame ? C.surface : undefined, ...anchor }, [
+                ui.col({ key: "reveal-card", w: frame ? to.width : "full", h: frame ? to.height : "full", shrink: false,
+                    opacity: Math.min(1, Math.max(0, (progress - 0.08) / 0.86)) }, [card]),
+            ]),
+        ]);
+    }
+
+    return { render, revealCard, colors: C };
 }
 
 module.exports = { createView };
