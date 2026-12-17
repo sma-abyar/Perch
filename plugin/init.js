@@ -620,11 +620,34 @@ module.exports = plugin.defineWindow((ctx) => {
         nextInventory = now + 30000;
     }
 
+    async function safeStartSnapshot(options) {
+        const before = activeSnapshot;
+        try {
+            await startSnapshot(options);
+        } catch (error) {
+            if (activeSnapshot === before + 1) {
+                snapshotInProgress = false;
+                buffering = false;
+                bufferedEvents.length = 0;
+                dispatch(
+                    {
+                        type: "SNAPSHOT_ERROR",
+                        seq: snapshotSeq,
+                        now: System.Now(),
+                        kind: "unavailable",
+                        message: "Unexpected snapshot failure",
+                    },
+                    { immediate: true, persist: false }
+                );
+            }
+        }
+    }
+
     function resnapshot(options) {
         if (disposed) return;
         if (snapshotInProgress && !(options && options.reconnect)) return;
         if (state.demo) return;
-        runAsync(() => startSnapshot(options));
+        runAsync(() => safeStartSnapshot(options));
     }
 
     function scheduleNextDueReset(now) {
@@ -847,7 +870,7 @@ module.exports = plugin.defineWindow((ctx) => {
             nextPollActive = 0;
             nextPollIdle = 0;
             nextInventory = 0;
-            runAsync(() => startSnapshot({ reconnect: false }));
+            runAsync(() => safeStartSnapshot({ reconnect: false }));
         }
     }
 

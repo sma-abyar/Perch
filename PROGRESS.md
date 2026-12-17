@@ -71,8 +71,8 @@ Untested hardware/host: 30-minute CPU/memory/process-count idle measurement, foc
 - [x] CI workflow `.github/workflows/ci.yml` runs tests, validation, synthetic measurement and package checks on Windows (no release publication).
 - [x] `scripts/package.ps1` builds `dist/perch-0.1.0.zip` and `dist/perch-0.1.0-monitor-only.zip` with root `plugin.toml`/`init.js`, local modules only, no `.cjs`, native binaries, credentials, fixtures or Node runtime files; writes `.sha256` checksums; validates both manifests against pinned schema.
 - [x] Final checksums recorded after final package build (see `dist/*.sha256`; values printed in final report):
-  - `dist/perch-0.1.0.zip` → `5a716701c0329e5f0cefbd4de8de62edb14cc24b86105933d4c97c55d8b2c96c`
-  - `dist/perch-0.1.0-monitor-only.zip` → `bd170ae1481a20c67fe31ee406694926c1fc062ebca4bc7bb0dc82132894c1df`
+  - `dist/perch-0.1.0.zip` → `c02a73226411afa906431fdc3a3fa1e45be092df4fa609e26ea26b177c3c08b0`
+  - `dist/perch-0.1.0-monitor-only.zip` → `df1de56579c7a1d724ce18d400c5ba1af31384e0419af7ae5a3a9ddc34c2d50d`
 - [x] Real isolated install state (`Waiting for your OK`) and removal verified; dev `--plugin-dir` load/commands verified.
 - [x] Setup, compatibility, screenshots, limitations, privacy, monitoring-only and uninstall documented in README/docs.
 - [x] No live approval round trip was performed on the user's real service; documented as a gap rather than claimed as verified.

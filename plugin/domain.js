@@ -1255,7 +1255,7 @@ function selectPendingItems(state) {
             sessionTitle: rec ? rec.title || rec.id : sessionId,
             rootKey: root ? root.key : rec ? rec.key : null,
             rootTitle: root ? root.title || root.id : sessionId,
-            project: projectName(directory),
+            project: singleLine(projectName(directory)),
             childLabel: root && rec && root.key !== rec.key ? rec.title || rec.id : null,
         };
     }
@@ -1449,10 +1449,10 @@ function selectRows(state) {
             key: root.key,
             sessionId: root.id,
             directory: root.location.directory,
-            project: projectName(root.location.directory),
+            project: singleLine(projectName(root.location.directory)),
             title: singleLine(root.title || root.id),
             fullTitle: safeText(root.title || root.id),
-            modelLabel: root.model ? root.model.id + (root.model.variant ? " · " + root.model.variant : "") : "",
+            modelLabel: root.model ? singleLine(root.model.id + (root.model.variant ? " · " + root.model.variant : "")) : "",
             session: root,
             state: rowState,
             stateLabel: STATE_LABEL[rowState],
@@ -1869,21 +1869,14 @@ function reduce(state, action) {
             const newPending = { ...state.newPending };
             delete newPending[review.key];
             next.newPending = newPending;
-            if (status === "accepted") {
+            if (status === "accepted" && !next.demo && !next.preferences.quiet) {
                 const decision = action.decision || review.decision;
                 const label = decision === "once" ? "Allowed once" : "Denied";
-                addOutboxNotification(
-                    next,
-                    {
-                        id: "perch:resolve:" + digest(review.key + ":" + label),
-                        title: review.kind === "permission" ? "Permission " + label.toLowerCase() : "Question resolved",
-                        body: review.item.summary || review.item.action,
-                        sessionId: review.item.sessionId,
-                        server: "local",
-                        variant: "default",
-                    },
-                    `${label}: ${review.item.summary || review.item.action}`
-                );
+                next.outbox.push({
+                    kind: "announce",
+                    message: `${label}: ${review.item.summary || review.item.action}`,
+                    politeness: "polite",
+                });
             }
         }
         return next;

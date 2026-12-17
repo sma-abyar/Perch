@@ -702,7 +702,7 @@ function createView(ui) {
                 const title = rec ? rec.title || rec.id : pin.sessionId;
                 bodyChildren.push(
                     ui.row({ key: "pin-" + key, w: "full", align: "center", gap: 8, h: 34 }, [
-                        textNode(D.projectName(pin.directory), { size: 13, weight: "medium", color: C.text, w: 104, truncate: true, dir: "auto" }),
+                        textNode(D.singleLine(D.projectName(pin.directory)), { size: 13, weight: "medium", color: C.text, w: 104, truncate: true, dir: "auto" }),
                         textNode(D.safeText(title), { grow: 1, size: 13, color: C.secondary, truncate: true, noWrap: true, dir: "auto" }),
                         buttonNode({ key: "unpin-" + key, text: "Unpin", variant: "ghost", size: "small", onPress: view.Handler(() => actions.togglePin(pin)) }),
                     ])
@@ -723,7 +723,7 @@ function createView(ui) {
             const atLimit = state.pins.length >= D.PIN_LIMIT && !isPinned;
             bodyChildren.push(
                 ui.row({ key: "pick-" + key, w: "full", align: "center", gap: 8, h: 34 }, [
-                    textNode(D.projectName(item.directory), { size: 13, weight: "medium", color: C.text, w: 104, truncate: true, dir: "auto" }),
+                    textNode(D.singleLine(D.projectName(item.directory)), { size: 13, weight: "medium", color: C.text, w: 104, truncate: true, dir: "auto" }),
                     ui.col({ grow: 1, gap: 0, shrink: true, minW: 0 }, [
                         textNode(D.safeText(item.title || item.sessionId), { size: 13, color: C.text, truncate: true, noWrap: true, dir: "auto" }),
                     ]),
