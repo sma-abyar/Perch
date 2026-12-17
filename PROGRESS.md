@@ -6,7 +6,7 @@ Resume here after context loss. Plan: `PLAN.md`; design: `DESIGN.md`; compatibil
 
 - Branch: `perch-implementation` (created from `main` at `3899a1d`).
 - Plugin version: `0.1.0`, contract `1.21`, capabilities `["windows", "server-write"]`, stores `preferences`, `pinned`.
-- All milestones M0–M6 have implementation and automated evidence; gaps are listed below and in `docs/compatibility.md`.
+- UI follow-up: framed OS window chrome removed; single frameless card auto-opens on plugin start. Rechecked on OpenCode Desktop 2.6.1 in an isolated profile (470x275 physical = 376x220 logical at 125%; non-client 0x0).
 
 ## Milestones
 
@@ -28,7 +28,7 @@ Gaps recorded for M0: no live pending permission/form existed read-only; real re
 - `plugin/domain.js`: pure reducer, keyed sessions/pending IDs, event schema validation, dedup, ordering, activity summaries, review binding/digest, notifications, demo.
 - `plugin/transport.js`: allowlisted local-only reads, paginated sessions, location-scoped permission/form reads, guarded single-use reply classification, event subscription helper, concurrency limit.
 - `plugin/view.js`: Rune UI for overview/compact/run/review/form/picker/empty/error states with explicit dark palette controls, accessibility labels, plain-text escaping, stationary footers and scrollable content.
-- `plugin/init.js`: window registration (primary + framed fallback), commands, settings page, stores, ownership lease, bootstrap subscribe-and-buffer, cursor paging, pinned/open detail refresh, pending reads across locations, dirty reconcile, polling/reconcile scheduling, notifications, review lock/verify/reply flow, picker paging/search, lifecycle cleanup.
+- `plugin/init.js`: single frameless window registration (auto-opened on start), commands, settings page, stores, ownership lease, bootstrap subscribe-and-buffer, cursor paging, pinned/open detail refresh, pending reads across locations, dirty reconcile, polling/reconcile scheduling, notifications, review lock/verify/reply flow, picker paging/search, lifecycle cleanup.
 - `plugin/mode.js`: monitor-only packaging switch.
 - Fake-host demo is isolated from writes, explicitly labelled SIMULATED and never automatic.
 
@@ -51,16 +51,16 @@ Gaps recorded for M0: no live pending permission/form existed read-only; real re
 
 ### M4 · Window and notifications — complete (automated + real demo)
 
-- Primary/framed window contributions, `Windows.IsOpen` before Open, commands and settings (including `perch.movable` / **Toggle framed movable window**), compact/framed/quiet preferences via stores, ownership lease, lifecycle timer/signal cleanup. The framed movable window is now the default (migrating old stored preferences once with `windowRevision: 2`); the frameless overlay is the alternative mode.
+- Single frameless window contribution that opens automatically on plugin start, `Windows.IsOpen` before Open, commands and settings (quiet/compact, connection status/Retry), preferences via stores, ownership lease, lifecycle timer/signal cleanup. Contract 1.21 exposes no work-area geometry or frameless drag API, so there is no framed titlebar fallback.
 - Animations: host-driven `layout`, `hoverTransition`, `pressScale`, `bounce`, `loop` props (validated in real host, including numeric-seconds `loop: "spin:2.4"`), plus a frame-driven 180 ms fade/slide (`opacity`/`offset`) for screen changes because presence `enter`/`exit` on swapped root keys did not replay in aux-window renders (host memoizes the body subtree). All are suppressed when `view.reducedMotion` is true.
 - Content-sized window height: overview = 44 header + rows (38 each) + footer/chrome capped at 320 (one row 124, up to 7 rows 320; compact 44; detail/review/picker 320; empty/message 220). Applied on open and explicit/focused changes via `Windows.Open(width, height)`; unfocused state updates never call Open, so focus is not stolen from the editor.
 - Notifications aggregate simultaneous pending, once per pending key, once per verified terminal transition, initial history silent, reconnect suppress repeats, quiet suppresses notifications/announcements while badge/App.SetBadge persists; notification click never submits.
 - Real minimize isolated Desktop still left overlay visible; real click interaction, close overlay verified.
-- Work-area geometry unavailable in contract 1.21: framed movable default + host-placed frameless alternative; stable scrollable height with content-sized windows. Real host follow-up check: default framed `Perch` window opened at 488×392 physical (376×276 logical at 125% for five demo rows), a real title-bar drag moved it `-80,+60` px exactly, clicking a running row grew it to 488×447 physical (320 logical detail) with a captured mid-animation frame showing fade+slide, and Back shrank it to content height. The frameless alternative remains host-placed and not draggable (Windows.Open on an open window ignores x/y).
+- Work-area geometry and frameless window dragging are unavailable in contract 1.21. The shipped card is frameless and host-placed, with a stable scrollable, content-sized height. Isolated 2.6.1 check: plugin start auto-opened a frameless `Perch` window at 470x275 physical (376x220 logical at 125% scaling) with GetWindowRect=GetClientRect (0x0 non-client), confirmed by PrintWindow.
 
 ### M5 · Prove the behavior — automated complete, hardware gaps recorded
 
-- `node --test`: 62 tests pass (domain, transport, view, fake-host init scenarios, manifest), including reduced-motion suppression, frame-driven screen transition timing/settling, content-sized height + focused-only resizing, legacy preference migration and the framed movable default/toggle.
+- `node --test`: 61 tests pass (domain, transport, view, fake-host init scenarios, manifest), including reduced-motion suppression, frame-driven screen transition timing/settling, content-sized height + focused-only resizing, single frameless window and automatic opening on start.
 - Scenarios covered: five-row overview counts; same-title projects + child blocked exact owner reply; double click/two requests/other client resolves first (at most one POST); timeout after server accepted (one POST, no replay, fresh snapshot removes); late snapshot/duplicate event/lost stream/resume; >50 sessions paging + pinned old run; no-service/401/empty/malformed distinct and recoverable; Persian/safe text + multiline/malicious plain text; quiet/restart-style badge freshness/no historical flood; forms no writes; demo isolated; monitor-only disabled; polling/reconnect/wake; compact toggle persists after host Store.Changed with no payload.
 - `node scripts/measure.mjs` (synthetic in-process Node reducer/selector over 20 changes): p50 0.895 ms, p95 2.559 ms, max 6.579 ms. This is **not** end-to-end Desktop frame latency; streaming/polling host targets are not measured on real hardware.
 - Real host screenshots captured with synthetic demo data in isolated profile at 125% scaling; see `docs/screenshots/`.
@@ -75,8 +75,8 @@ Untested hardware/host: 30-minute CPU/memory/process-count idle measurement, foc
 - [x] CI workflow `.github/workflows/ci.yml` runs tests, validation, synthetic measurement and package checks on Windows (no release publication).
 - [x] `scripts/package.ps1` builds `dist/perch-0.1.0.zip` and `dist/perch-0.1.0-monitor-only.zip` with root `plugin.toml`/`init.js`, local modules only, no `.cjs`, native binaries, credentials, fixtures or Node runtime files; writes `.sha256` checksums; validates both manifests against pinned schema.
 - [x] Final checksums recorded after final package build (see `dist/*.sha256`; values printed in final report):
-  - `dist/perch-0.1.0.zip` → `da1cde5abfbf77bbee346bd305655ad5acc71cccf9bb9fc25b0c547e59ee8061`
-  - `dist/perch-0.1.0-monitor-only.zip` → `a607dc92f05ca674b98a2b62e7caf6696eb9bc849d85a4ea18d68bace3d2620b`
+  - `dist/perch-0.1.0.zip` → `c7a7428570fb64775a1be6fc3f921d4036dc17c8e2f50212f93f8ad211952031`
+  - `dist/perch-0.1.0-monitor-only.zip` → `7b992b5829b0df5f5e86ee61380a4e3ef5eeeccb34d19bfa1435b6dcba466cbb`
 - [x] Real isolated install state (`Waiting for your OK`) and removal verified; dev `--plugin-dir` load/commands verified.
 - [x] Live permission round-trip verified in an isolated disposable profile (real pending permission → real Allow once and Deny clicks; exactly one POST each with `{"decision":"once"}` / `{"decision":"reject"}`, 204; pending empty; saved empty).
 - [x] Real trust prompt Enable, Settings › Extensions › Plugins Reload and Disable switch verified in the isolated installed profile.
@@ -87,11 +87,11 @@ Untested hardware/host: 30-minute CPU/memory/process-count idle measurement, foc
 
 ```text
 pwsh -NoProfile -File ./scripts/probe.ps1                 -> OpenCode 2.6.0, lists OK, exit 0
-node --test                                                -> 62 pass, 0 fail
+node --test                                                -> 61 pass, 0 fail
 node scripts/validate.mjs                                  -> manifest OK: perch 0.1.0 (contract 1.21)
 node scripts/measure.mjs                                   -> p50 0.895 ms, p95 2.559 ms, max 6.579 ms (synthetic)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -> both archives + checksums
-opencode-desktop --plugin-index --plugin-dir .\plugin ...   -> perch 0.1.0 (contract 1.21, Dev, On), 6 commands
+opencode-desktop --plugin-index --plugin-dir .\plugin ...   -> perch 0.1.0 (contract 1.21, Dev, On), 5 commands
 opencode-desktop --plugin-index (isolated installed folder) -> Installed, Waiting for your OK
 live isolated round-trip                                   -> Allow once/Deny: one POST each, 204, pending empty, saved empty
 real trust/settings lifecycle                              -> Enable prompt, Reload, Disable switch verified
@@ -102,4 +102,4 @@ real trust/settings lifecycle                              -> Enable prompt, Rel
 - Live permission reply round-trip is verified only on an isolated disposable server with a real pending permission created via the host API; a model-initiated tool approval and live form hand-off against the user's real service remain untested (fake-host/guarded-transport tests and the explicit simulated UI cover forms).
 - Host real window frame latency, idle CPU/memory over 30 minutes, multi-monitor scaling/negative coordinates/unplug/sleep and notification behavior while minimized/quiet on real Desktop remain unmeasured/unverified.
 - Service identity across a restart was not tested (would require stopping the user's live service).
-- Host contract 1.21 lacks event IDs/directory on `ServerEvent`, work-area geometry and a move/resize API for frameless windows; the framed movable window is now default, content height is applied through `Windows.Open` on open/focused changes, and the frameless overlay remains host-placed/non-draggable.
+- Host contract 1.21 lacks event IDs/directory on `ServerEvent`, work-area geometry and a move/resize API for frameless windows; the card is therefore frameless and host-placed (not draggable), with content height applied through `Windows.Open` on open or focused changes.

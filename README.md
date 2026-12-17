@@ -1,12 +1,12 @@
 # Perch
 
-A floating Rune window plugin for **OpenCode Desktop 2.6.0 on Windows** (plugin contract 1.21). Watch five local sessions in one corner of the screen, follow their activity, and review single-use permission requests without losing your place.
+A floating Rune window plugin for **OpenCode Desktop 2.6.0-2.6.1 on Windows** (plugin contract 1.21). Watch five local sessions in one corner of the screen, follow their activity, and review single-use permission requests without losing your place.
 
 **Status:** implemented (`0.1.0`). Installable Psychoscript GUI plugin with `plugin.toml`, `init.js`, `domain.js`, `transport.js`, `view.js` and `mode.js`. No legacy Electron `.cjs` bundle, native binary, standalone app or external server is used.
 
 ![Perch overview with simulated data](docs/screenshots/overview-demo.png)
 
-> All screenshots use the explicit **SIMULATED** demo dataset. They were captured from the real OpenCode Desktop 2.6.0 host in an isolated `RUNE_DIRS_ROOT` profile at Windows 125% scaling using a temporary auto-open test copy of the plugin; the shipped plugin never opens automatically and never substitutes demo data for real data.
+> All screenshots use the explicit **SIMULATED** demo dataset. They were captured from the real OpenCode Desktop 2.6.0 host in an isolated `RUNE_DIRS_ROOT` profile at Windows 125% scaling using a temporary test copy that auto-opened the demo; the shipped plugin opens its window on start but never shows demo data automatically.
 
 ## What it does
 
@@ -38,7 +38,7 @@ A floating Rune window plugin for **OpenCode Desktop 2.6.0 on Windows** (plugin 
 2. Start/restart OpenCode Desktop. On first run the host asks **Enable plugin "Perch"?** and lists source provenance and the two requested capabilities:
    - `windows` — register and control the floating Rune windows;
    - `server-write` — send guarded permission replies to the local OpenCode server.
-3. Open the command palette and run **Perch: Show / Hide Perch** (or **Perch: Pin sessions…**).
+3. Perch opens automatically when the plugin starts. Use the command palette command **Perch: Show / Hide Perch** to hide or reopen it.
 4. Verify loading from a terminal with:
 
    ```powershell
@@ -61,13 +61,12 @@ opencode-desktop --plugin-dir .\plugin
 
 ## Use
 
-- **Show / Hide Perch** (`perch.toggle`) toggles the window. The default window is a framed movable window (376 logical points wide, content-sized height, OS title bar you can drag anywhere on screen). A frameless transparent overlay is available as the alternative mode.
-- **Toggle framed movable window** (`perch.movable`) switches between the default framed movable window and the frameless floating overlay (also in Perch settings). The contract does not expose work-area geometry, so the framed window's title bar is how you choose a position manually; the frameless overlay is host-placed and cannot be dragged.
+- **Show / Hide Perch** (`perch.toggle`) hides or reopens the card, which opens automatically when the plugin starts. It is a frameless, transparent, always-on-top overlay (376 logical px wide, content-sized height 44-320). Contract 1.21 exposes no work-area geometry or frameless drag API, so the host places it and the card itself cannot be dragged.
 - **Pin sessions…** (`perch.pin`) opens the searchable picker (pins are limited to five).
 - **Toggle quiet mode** (`perch.quiet`) keeps the badge and suppresses notifications/announcements.
 - **Connection status** (`perch.status`) reports local connection state, last sync and degraded coverage.
 - **Toggle simulated demo** (`perch.demo`) toggles the labelled synthetic demo (no host reads or writes while active).
-- **Settings › Plugins › Perch** has Quiet mode, Compact overview, Framed movable window and connection status/Retry.
+- **Settings > Plugins > Perch** has Quiet mode, Compact overview and connection status/Retry.
 - Click a pending row or the header's `N needs review` link to open review. Back or `Escape` returns. `Next` explicitly cycles the pending queue; resolved items never transfer focus to another approval.
 
 ## Privacy and security
@@ -83,11 +82,11 @@ opencode-desktop --plugin-dir .\plugin
 
 Evidence, pinned upstream source links and wire mappings are in [docs/compatibility.md](docs/compatibility.md).
 
-Verified on the real OpenCode Desktop 2.6.0 host in an isolated profile: the real **Enable plugin "Perch"?** trust prompt, Settings › Extensions › Plugins Reload and Disable, and a live isolated permission round-trip where real **Allow once** / **Deny** clicks each sent exactly one guarded reply POST (`{"decision":"once"}` / `{"decision":"reject"}`, HTTP 204) and cleared the pending request without saving allow rules. The user's live service/sessions were not used for the write test.
+Verified on the real OpenCode Desktop host in isolated profiles (2.6.0 and 2.6.1): the real **Enable plugin "Perch"?** trust prompt, Settings > Extensions > Plugins Reload and Disable, automatic frameless window opening on start (2.6.1: 470x275 physical at 125%, non-client 0x0), and a live isolated permission round-trip where real **Allow once** / **Deny** clicks each sent exactly one guarded reply POST (`{"decision":"once"}` / `{"decision":"reject"}`, HTTP 204) and cleared the pending request without saving allow rules. The user's live service/sessions were not used for the write test.
 
-Known limits on contract 1.21 / Desktop 2.6.0:
+Known limits on contract 1.21 / Desktop 2.6.0-2.6.1:
 
-- No contract method exposes work-area/monitor geometry and only a framed window can be moved by the user. The default is therefore a framed movable window whose title bar can be dragged; **Perch: Toggle framed movable window** (`perch.movable`, or Settings › Plugins › Perch) switches to the frameless host-placed overlay. The card is 376 logical px wide, sizes its height to the visible rows (124 to 320; detail screens 320; compact 44) and scrolls internally when needed.
+- No contract method exposes work-area/monitor geometry or a way to drag a frameless window. Perch therefore uses the frameless host-placed card rather than adding an OS title bar; it is 376 logical px wide, sizes its height to the visible rows (124 to 320; detail screens 320; compact 44) and scrolls internally when needed.
 - The host `ServerEvent` exposes only `type`, `data` and `serverId` (no top-level event ID/created/directory). Perch uses `eventID`/`executionEventID`/`eventCreated` when the host adds them, a bounded fingerprint for immediate duplicates, and resnapshot reconciliation.
 - Host event delivery is scoped to the active server; reads and writes for Perch always explicitly target `{ server: "local" }`, and polling/30 s reconciliation keeps local data accurate if the active tab switches to a remote server.
 - No ordered plan/step metadata is available from verified session/event fields, so the selected run shows a spinner for unknown progress instead of fabricated percentages/segments. Verified changed-file counts are not fetched; omit rather than fabricate.
@@ -96,7 +95,7 @@ Known limits on contract 1.21 / Desktop 2.6.0:
 
 ## Screenshots
 
-Synthetic **SIMULATED** demo captures from an earlier frameless card build (real OpenCode Desktop 2.6.0 host, isolated profile, 125% scaling; 470×400 physical = 376×320 logical). The current default is a framed movable window with content-sized height:
+Synthetic **SIMULATED** demo captures from the real OpenCode Desktop 2.6.0 host (isolated profile, 125% scaling; 470x400 physical = 376x320 logical, taken before the content-sized height polish). The card remains frameless; the current build sizes its height to the visible rows:
 
 - [Overview](docs/screenshots/overview-demo.png)
 - [Compact](docs/screenshots/compact-demo.png)
@@ -118,7 +117,7 @@ node scripts/measure.mjs
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
 ```
 
-- `node --test` runs 62 pure-JS, fake-host and view tests (`tests/`), including reduced-motion suppression, frame-driven screen transitions, content-sized window height, preference migration and the framed movable window toggle.
+- `node --test` runs 61 pure-JS, fake-host and view tests (`tests/`), including reduced-motion suppression, frame-driven screen transitions, content-sized window height and automatic frameless window opening.
 - `node scripts/validate.mjs` validates `plugin/plugin.toml` against the pinned contract 1.21 schema in `schemas/plugin.schema.json`.
 - `scripts/package.ps1` validates manifests, rejects forbidden files (`.cjs`, native binaries, Node runtime files, tests, credentials), builds `dist/perch-0.1.0.zip` and `dist/perch-0.1.0-monitor-only.zip`, and writes `.sha256` files.
 - CI (`.github/workflows/ci.yml`) runs tests, schema validation, synthetic measurement and packaging on Windows; it does not publish a release.

@@ -3,7 +3,7 @@ const ACTIVITY_LIMIT = 50;
 const TOOL_NAME_LIMIT = 400;
 const EVENT_ID_LIMIT = 1024;
 
-const PREF_NAMES = ["quiet", "compact", "framed"];
+const PREF_NAMES = ["quiet", "compact"];
 const ALLOWED_DECISIONS = ["once", "reject"];
 
 const IGNORED_EVENTS = {
@@ -360,7 +360,7 @@ function createInitialState(now) {
         initialized: false,
         demo: false,
         streamUp: true,
-        preferences: { quiet: false, compact: false, framed: true },
+        preferences: { quiet: false, compact: false },
         pins: [],
         sessions: {},
         pendingPermissions: {},
@@ -1609,12 +1609,11 @@ function isPrefName(name) {
 }
 
 function normalizePreferences(raw) {
-    const out = { quiet: false, compact: false, framed: true };
+    const out = { quiet: false, compact: false };
     if (isObj(raw)) {
         for (const name of PREF_NAMES) {
             if (typeof raw[name] === "boolean") out[name] = raw[name];
         }
-        if (isNum(raw.windowRevision)) out.windowRevision = raw.windowRevision;
     }
     return out;
 }

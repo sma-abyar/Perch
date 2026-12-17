@@ -586,7 +586,7 @@ test("registers windows, commands, settings and bootstraps local sessions withou
     backend.sessions.push(makeRawSession("pend", "C:\\Tax", { title: "Tax" }));
     const host = createHost(backend, { localSessions: [{ id: "idle", directory: "C:\\Docs", serverId: "local" }] });
     await boot(host);
-    assert.deepEqual(host.windows.map((w) => w.id), ["perch", "perch-framed"]);
+    assert.deepEqual(host.windows.map((w) => w.id), ["perch"]);
     const primary = host.windows[0];
     assert.equal(primary.title, "Perch");
     assert.equal(primary.width, 376);
@@ -595,13 +595,10 @@ test("registers windows, commands, settings and bootstraps local sessions withou
     assert.equal(primary.transparent, true);
     assert.equal(primary.clickThrough, false);
     assert.equal(typeof primary.render, "function");
-    const framed = host.windows[1];
-    assert.equal(framed.title, "Perch");
-    assert.equal(framed.frameless, false);
-    assert.equal(framed.transparent, false);
-    assert.equal(host.storeValue("preferences", {}).Get().framed, true, "framed movable window is the default");
-    assert.equal(host.storeValue("preferences", {}).Get().windowRevision, 2);
-    assert.ok(host.command("toggle") && host.command("pin") && host.command("quiet") && host.command("status") && host.command("demo") && host.command("movable"));
+    assert.equal(host.openWindows.has("perch"), true, "window opens automatically on plugin start");
+    assert.equal("framed" in host.storeValue("preferences", {}).Get(), false, "no framed preference is stored");
+    assert.ok(host.command("toggle") && host.command("pin") && host.command("quiet") && host.command("status") && host.command("demo"));
+    assert.equal(host.command("movable"), undefined, "framed window command is gone");
     assert.ok(host.settingsPages.some((p) => p.id === "perch-settings"));
     assert.ok(host.eventSubscriptions.every((s) => s.options && s.options.server === "local"));
     assert.ok(backend.calls.every((c) => !c.options || c.options.server === "local"));
@@ -613,13 +610,15 @@ test("registers windows, commands, settings and bootstraps local sessions withou
     assert.match(text, /1 needs review/);
     assert.ok(!/SIMULATED/.test(text), "demo never appears automatically");
     assert.equal(host.notifications.calls.length, 0, "initial history silent");
-    // toggle command checks Windows.IsOpen and avoids duplicate opens
+    // toggle command closes the auto-opened window and reopens it once
+    const opensBeforeToggle = host.windowCalls.filter((c) => c.op === "open" && c.id === "perch").length;
+    assert.ok(opensBeforeToggle >= 1, "auto-opened on start");
     host.command("toggle").run();
-    assert.equal(host.windowCalls.filter((c) => c.op === "open" && c.id === "perch-framed").length, 1);
+    assert.equal(host.openWindows.has("perch"), false);
+    assert.equal(host.windowCalls.filter((c) => c.op === "close" && c.id === "perch").length, 1);
     host.command("toggle").run();
-    assert.equal(host.windowCalls.filter((c) => c.op === "close" && c.id === "perch-framed").length, 1);
-    host.command("toggle").run();
-    assert.equal(host.windowCalls.filter((c) => c.op === "open" && c.id === "perch-framed").length, 2);
+    assert.equal(host.openWindows.has("perch"), true);
+    assert.equal(host.windowCalls.filter((c) => c.op === "open" && c.id === "perch").length, opensBeforeToggle + 1);
     // cleanup cancels timers and ignores further events
     host.dispose();
     assert.equal(host.task.activeTimers().length, 0);
@@ -944,7 +943,7 @@ test("store Changed has no payload: settings stay, compact toggles render and pe
     const backend = makeBackend({ sessions: [makeRawSession("run1", "C:\\A", { title: "One", busy: NOW - 1000 })], permissions: {} });
     const host = createHost(backend);
     await boot(host);
-    host.command("toggle").run();
+    await host.task.advance(150);
     let tree = host.render();
     const compactBtn = findButton(tree, "Compact overview");
     assert.ok(compactBtn);
@@ -953,10 +952,8 @@ test("store Changed has no payload: settings stay, compact toggles render and pe
     assert.equal(host.storeValue("preferences", {}).Get().compact, true);
     tree = host.render();
     assert.ok(findButton(tree, "Expand overview"));
-    assert.equal(host.windows[0].height, 320);
-    const opensAfterCompact = host.windowCalls.filter((c) => c.op === "open" && c.id === "perch-framed");
-    assert.equal(opensAfterCompact.length, 2);
-    assert.equal(opensAfterCompact[opensAfterCompact.length - 1].options.height, 44);
+    assert.equal(host.openWindows.has("perch"), true);
+    assert.equal(host.windowCalls[host.windowCalls.length - 1].options.height, 44);
     // expand back
     findButton(tree, "Expand overview").props.onPress({});
     await host.task.flush();
@@ -966,39 +963,16 @@ test("store Changed has no payload: settings stay, compact toggles render and pe
     assert.equal(host.windowCalls[host.windowCalls.length - 1].options.height, 124);
 });
 
-test("framed movable window is the default; command toggles the floating overlay and back", async () => {
+test("only the frameless window is registered and old framed preferences are ignored", async () => {
     const backend = makeBackend({ sessions: [makeRawSession("run1", "C:\\A", { title: "One", busy: NOW - 1000 })], permissions: {} });
-    const host = createHost(backend);
+    const host = createHost(backend, { initialStores: { preferences: { quiet: true, compact: true, framed: true, windowRevision: 2 } } });
     await boot(host);
-    const primarySpec = host.windows.find((w) => w.id === "perch");
-    const framedSpec = host.windows.find((w) => w.id === "perch-framed");
-    assert.equal(primarySpec.frameless, true);
-    assert.equal(primarySpec.resizable, false);
-    assert.equal(framedSpec.frameless, false);
-    assert.equal(framedSpec.resizable, true);
-    host.command("toggle").run();
-    assert.equal(host.openWindows.has("perch-framed"), true);
-    host.command("movable").run();
-    assert.equal(host.storeValue("preferences", {}).Get().framed, false);
-    assert.equal(host.openWindows.has("perch-framed"), false);
-    assert.equal(host.openWindows.has("perch"), true);
-    assert.match(host.toast.infos[host.toast.infos.length - 1].description, /cannot be dragged/i);
-    host.command("movable").run();
-    assert.equal(host.storeValue("preferences", {}).Get().framed, true);
-    assert.equal(host.openWindows.has("perch"), false);
-    assert.equal(host.openWindows.has("perch-framed"), true);
-    assert.match(host.toast.infos[host.toast.infos.length - 1].description, /drag its title bar/i);
-});
-
-test("legacy stored preferences migrate once to the framed movable default", async () => {
-    const backend = makeBackend({ sessions: [makeRawSession("run1", "C:\\A", { title: "One", busy: NOW - 1000 })], permissions: {} });
-    const host = createHost(backend, { initialStores: { preferences: { quiet: false, compact: false, framed: false } } });
-    await boot(host);
-    const prefs = host.storeValue("preferences", {}).Get();
-    assert.equal(prefs.framed, true);
-    assert.equal(prefs.windowRevision, 2);
-    host.command("movable").run();
-    assert.equal(host.storeValue("preferences", {}).Get().framed, false);
+    assert.deepEqual(host.windows.map((w) => w.id), ["perch"]);
+    assert.equal(host.windows[0].frameless, true);
+    assert.equal(host.windows[0].transparent, true);
+    assert.equal(host.command("movable"), undefined);
+    const prefs = D.normalizePreferences(host.storeValue("preferences", {}).Get());
+    assert.deepEqual(prefs, { quiet: true, compact: true }, "legacy framed flag is dropped, quiet/compact kept");
 });
 
 test("window height fits visible content and grows for detail only while focused", async () => {
@@ -1007,15 +981,15 @@ test("window height fits visible content and grows for detail only while focused
     const backend = makeBackend({ sessions, permissions: {} });
     const host = createHost(backend);
     await boot(host);
+    await host.task.advance(150);
     // 7 rows fit capped at 320; detail is 320 too.
-    host.command("toggle").run();
+    assert.equal(host.openWindows.has("perch"), true);
     assert.equal(host.windowCalls[host.windowCalls.length - 1].options.height, 320);
-    host.command("toggle").run();
     // one visible row after dropping the rest via a new snapshot
     const single = makeBackend({ sessions: [makeRawSession("only", "C:\\One", { title: "Only", busy: NOW - 1000 })], permissions: {} });
     const host2 = createHost(single);
     await boot(host2);
-    host2.command("toggle").run();
+    await host2.task.advance(150);
     assert.equal(host2.windowCalls[host2.windowCalls.length - 1].options.height, 124);
     // Open detail via row press: height becomes 320 while focused
     const tree = host2.render();
@@ -1041,7 +1015,7 @@ test("opening a row plays a frame-driven fade/slide and settles after 180ms", as
     const host = createHost(backend);
     await boot(host);
     await host.task.advance(300);
-    host.command("toggle").run();
+    assert.equal(host.openWindows.has("perch"), true);
     const findContent = (tree) => allNodes(tree).find((n) => n.type === "col" && n.props.key === "perch-content");
     const steady = findContent(host.render());
     assert.equal(steady.props.opacity, 1);

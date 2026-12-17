@@ -6,7 +6,7 @@ What changes from the normal archive:
 
 - `plugin.toml` declares `capabilities = ["windows"]` only (no `server-write`).
 - `mode.js` sets `{ monitorOnly: true }`, so the UI shows the read-only reason on review screens and never enables Allow once / Deny.
-- Monitoring, session rows, pinning, notifications, quiet badge, compact mode, animations, framed movable window, demo, forms hand-off and 30 s reconciliation all still work.
+- Monitoring, session rows, pinning, notifications, quiet badge, compact mode, animations, frameless auto-open window, demo, forms hand-off and 30 s reconciliation all still work.
 - `transport.js` still guards every non-GET request with the allowlist, decision allowlist (`once`/`reject` only), local target/ready/health checks and `Server.CanWrite()`. If a manual build removes `server-write` without setting `mode.js`, the host refuses the capability before dispatch and the failure is surfaced as unavailable; Perch still never retries automatically.
 
 Build both archives with:
