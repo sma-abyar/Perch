@@ -61,6 +61,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const saved = placementStore.Get();
     let position = saved && Number.isFinite(saved.x) ? saved : null;
     let drag = null;
+    let moveTimer = null;
     let lastWidth = null;
     let reveal = null;
     let revealTimer = null;
@@ -1011,14 +1012,20 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     // Resize the native surface once. Only the clipped card moves after that.
-    function beginReveal(from, to) {
-        stopReveal();
-        reveal = { from, to, right: position.right, bottom: position.bottom, progress: 0 };
-        const start = System.Now();
+    function beginReveal(from, to, origin) {
+        reveal = { from, to, dx: origin.x - position.x, dy: origin.y - position.y, progress: 0, ready: false };
+        let start = null;
+        const deadline = System.Now() + 350;
         const advance = () => {
             revealTimer = null;
             if (!reveal || disposed) return;
-            const t = Math.min(1, Math.max(0, (System.Now() - start) / 260));
+            const now = System.Now();
+            if (start === null && !reveal.ready && now < deadline) {
+                revealTimer = schedule(0.016, advance);
+                return;
+            }
+            if (start === null) start = now;
+            const t = Math.min(1, Math.max(0, (now - start) / 260));
             if (reducedMotion || t >= 1) stopReveal();
             else {
                 // Both endpoints have zero velocity, including after a slow resize frame.
@@ -1030,30 +1037,80 @@ module.exports = plugin.defineWindow((ctx) => {
         revealTimer = schedule(0.016, advance);
     }
 
-    function showAt(size, target, release) {
+    function stopMove() {
+        if (moveTimer) moveTimer.cancel();
+        moveTimer = null;
+    }
+
+    function moveTo(next) {
+        if (position.x === next.x && position.y === next.y) return;
+        position = next;
+        Windows.Open(WINDOW_PRIMARY, { width: lastWidth, height: lastWindowHeight, x: next.x, y: next.y });
+    }
+
+    function showAt(size, target, release, from) {
+        stopMove();
         stopReveal();
+        const origin = position;
         position = place(area, size, target, release);
         lastWindowHeight = size.height;
         lastWidth = size.width;
+        if (from) beginReveal(from, size, origin);
         Windows.Open(WINDOW_PRIMARY, { ...size, x: position.x, y: position.y });
+    }
+
+    function settleGrip() {
+        const origin = position;
+        const target = place(area, drag.size, drag.target, true);
+        drag = null;
+        stopMove();
+        placementStore.Set(target);
+        const size = windowSize();
+        if (size.width !== lastWidth || size.height !== lastWindowHeight) {
+            showAt(size, target, false);
+            return;
+        }
+        if (reducedMotion || (origin.x === target.x && origin.y === target.y)) {
+            moveTo(target);
+            return;
+        }
+        const start = System.Now();
+        const tick = () => {
+            moveTimer = null;
+            if (disposed || !Windows.IsOpen(WINDOW_PRIMARY) || !windowFocused(WINDOW_PRIMARY)) return;
+            const t = Math.min(1, Math.max(0, (System.Now() - start) / 96));
+            const k = t * (2 - t);
+            moveTo(t === 1 ? target : place(area, size, {
+                x: origin.x + (target.x - origin.x) * k,
+                y: origin.y + (target.y - origin.y) * k,
+            }, false));
+            if (t < 1) moveTimer = schedule(0.016, tick);
+        };
+        moveTimer = schedule(0.016, tick);
     }
 
     function dragGrip(event) {
         if (disposed || !position || !event) return;
         if (event.phase === "down") {
-            drag = { width: lastWidth, height: lastWindowHeight };
+            stopMove();
+            drag = { size: { width: lastWidth, height: lastWindowHeight }, target: position };
             return;
         }
         if (!drag) return;
-        if (event.cancelled) { drag = null; return; }
+        if (event.cancelled) { stopMove(); drag = null; return; }
         if (event.phase === "move") {
-            const x = position.x + (event.dx || 0);
-            const y = position.y + (event.dy || 0);
-            if (x !== position.x || y !== position.y) showAt(drag, { x, y }, false);
+            // Rune reports the pointer relative to the grip in the moving window.
+            // Several samples can refer to the same origin before the OS moves it.
+            drag.target = place(area, drag.size, {
+                x: position.x + (event.dx || 0),
+                y: position.y + (event.dy || 0),
+            }, false);
+            if (!moveTimer) moveTimer = schedule(0.012, () => {
+                moveTimer = null;
+                if (drag && Windows.IsOpen(WINDOW_PRIMARY)) moveTo(drag.target);
+            });
         } else if (event.phase === "up") {
-            drag = null;
-            showAt(windowSize(), position, true);
-            placementStore.Set(position);
+            settleGrip();
         }
     }
 
@@ -1079,9 +1136,9 @@ module.exports = plugin.defineWindow((ctx) => {
         try {
             const from = { width: lastWidth, height: lastWindowHeight };
             const expanding = from.height === 36 && size.height > 36 && !reducedMotion;
-            showAt(size, position, false);
-            if (expanding) beginReveal(from, size);
+            showAt(size, position, false, expanding ? from : null);
         } catch (error) {
+            stopReveal();
             lastWindowHeight = null;
         }
     }
@@ -1093,6 +1150,8 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function togglePerchWindow() {
         if (Windows.IsOpen(WINDOW_PRIMARY)) {
+            stopMove();
+            drag = null;
             stopReveal();
             lastWindowHeight = null;
             Windows.Close(WINDOW_PRIMARY);
@@ -1601,6 +1660,9 @@ module.exports = plugin.defineWindow((ctx) => {
         // directly instead of behind a Memo so keyed presence transitions can play.
         changed.Version();
         reducedMotion = Boolean(view.reducedMotion);
+        if (reveal && Math.abs(props.width - reveal.to.width) < 2 && Math.abs(props.height - reveal.to.height) < 2) {
+            reveal.ready = true;
+        }
         const ownedElsewhere = !isOwner && !state.demo;
         const card = viewRenderer.render(view, buildModel(ownedElsewhere), actions, props);
         return viewRenderer.revealCard(card, reducedMotion ? null : reveal);
@@ -1621,6 +1683,7 @@ module.exports = plugin.defineWindow((ctx) => {
         clickThrough: false,
         render: (view, props) => renderPerch(view, props, WINDOW_PRIMARY),
         onClose: () => {
+            stopMove();
             stopReveal();
             drag = null;
             lastWindowHeight = null;

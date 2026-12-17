@@ -510,7 +510,8 @@ function createHost(backend, opts = {}) {
     }
     function render(id = "perch") {
         const spec = windows.find((w) => w.id === id) || windows[0];
-        return spec.render({ ...fakeView(), reducedMotion: Boolean(opts.reducedMotion) }, { id: spec.id, title: spec.title, focused: true, width: spec.width, height: spec.height });
+        const size = windowCalls.filter(c => c.op === "open" && c.id === spec.id).at(-1)?.options || spec;
+        return spec.render({ ...fakeView(), reducedMotion: Boolean(opts.reducedMotion) }, { id: spec.id, title: spec.title, focused: true, width: size.width, height: size.height });
     }
     function load() {
         const origLoad = Module._load;
@@ -1128,8 +1129,12 @@ test("frameless grip moves the overlay, snaps on release and remembers position"
     const last = () => host.windowCalls.at(-1).options;
     grip.onDrag({phase:"down"});
     grip.onDrag({phase:"move", dx:81, dy:22});
+    await host.task.advance(16);
     assert.deepEqual([last().x, last().y], [93,34]);
     grip.onDrag({phase:"up"});
+    await host.task.advance(32);
+    assert.ok(last().y > 12 && last().y < 34);
+    await host.task.advance(80);
     assert.deepEqual([last().x, last().y], [93,12]);
     assert.equal(host.storeValue("placement", {}).Get().x, 93);
     host.command("toggle").run();
@@ -1137,6 +1142,42 @@ test("frameless grip moves the overlay, snaps on release and remembers position"
     assert.equal(last().x, 93);
     host.command("reset-position").run();
     assert.equal(last().x, 12);
+});
+
+test("drag coalesces local samples and ignores redundant release and recenter events", async () => {
+    const host = createHost(makeBackend({ sessions: [], permissions: {} }));
+    await boot(host);
+    const grip = allNodes(host.render()).find(n => n.props.key === "grip").props;
+    const before = host.windowCalls.length;
+    grip.onDrag({ phase: "down" });
+    for (const dx of [30, 85, 120]) grip.onDrag({ phase: "move", dx, dy: 80 });
+    await host.task.advance(16);
+    assert.equal(host.windowCalls.length, before + 1);
+    const {x,y} = host.windowCalls.at(-1).options;
+    assert.deepEqual([x,y], [132,92]);
+    grip.onDrag({phase: "move", dx: 0, dy: 0});
+    grip.onDrag({phase: "up"});
+    await host.task.advance(150);
+    assert.equal(host.windowCalls.length, before + 1);
+    assert.equal(host.storeValue("placement", {}).Get().x, 132);
+});
+
+test("a new drag cancels settling and close cancels queued movement", async () => {
+    const host = createHost(makeBackend({ sessions: [], permissions: {} }));
+    await boot(host);
+    const grip = allNodes(host.render()).find(n => n.props.key === "grip").props;
+    grip.onDrag({phase: "down"});
+    grip.onDrag({phase: "move", dx: 120, dy: 80});
+    grip.onDrag({phase: "up"});
+    await host.task.advance(32);
+    const before = host.windowCalls.length;
+    grip.onDrag({phase: "down"});
+    await host.task.advance(120);
+    assert.equal(host.windowCalls.length, before);
+    grip.onDrag({phase: "move", dx: 30, dy: 40});
+    host.command("toggle").run();
+    await host.task.advance(120);
+    assert.equal(host.openWindows.has("perch"), false);
 });
 
 test("compact session button opens full-sized details and back restores the strip", async () => {
@@ -1168,6 +1209,7 @@ test("expansion reveals a stable card with one native resize and honors reduced 
         assert.equal(mask().props.clip, !reducedMotion);
         if (!reducedMotion) {
             assert.equal(mask().props.h, 36);
+            await host.task.advance(16);
             await host.task.advance(48);
             assert.ok(mask().props.h < 46, "first frame after a delayed resize should not jump halfway");
             await host.task.advance(32);

@@ -154,6 +154,19 @@ test("overview renders five rows, counts, labels and elapsed time", () => {
     assert.ok(rows[0].props.onPress, "row press handler exists");
 });
 
+test("a partially clamped expansion stays at its original screen coordinates on first paint", () => {
+    const { view } = makeView();
+    const frame = { from: {width: 153, height: 36}, to: {width: 376, height: 320}, dx: 117, dy: 79 };
+    for (const progress of [0, 0.25, 0.5, 0.75, 1]) {
+        const mask = view.revealCard({}, {...frame, progress}).children[0];
+        const offset = mask.props.offset;
+        assert.equal(offset.x, Math.round(117 * (1 - progress)));
+        assert.equal(offset.y, Math.round(79 * (1 - progress)));
+        assert.equal(offset.x + mask.children[0].props.offset.x, 0);
+        assert.equal(offset.y + mask.children[0].props.offset.y, 0);
+    }
+});
+
 test("compact overview collapses to header, five marks and accessible summary", () => {
     let s = D.createInitialState(NOW);
     s = D.reduce(s, { type: "SET_PREFERENCE", name: "compact", value: true });

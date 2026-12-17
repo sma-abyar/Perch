@@ -892,15 +892,19 @@ function createView(ui) {
 
     function revealCard(card, frame) {
         // Preserve this tree after the last frame to avoid replaying enter effects.
-        const { from, to, right, bottom, progress } = frame || { progress: 1 };
+        const { from, to, dx, dy, progress } = frame || { progress: 1 };
         const w = frame ? Math.round(from.width + (to.width - from.width) * progress) : "full";
         const h = frame ? Math.round(from.height + (to.height - from.height) * progress) : "full";
-        const anchor = { align: right ? "end" : "start", justify: bottom ? "end" : "start" };
+        // An undocked bar can be clamped on expansion. Keep its exact screen
+        // position on frame zero, even when neither edge was snapped.
+        const x = frame ? Math.round(dx * (1 - progress)) : 0;
+        const y = frame ? Math.round(dy * (1 - progress)) : 0;
         // Keep the inner layout at final size so labels never rewrap during expansion.
-        return ui.col({ key: "reveal-anchor", w: "full", h: "full", ...anchor }, [
+        return ui.col({ key: "reveal-anchor", w: "full", h: "full", align: "start" }, [
             ui.col({ key: "reveal-mask", w, h, shrink: false, clip: Boolean(frame), radius: 20,
-                fill: frame ? C.surface : undefined, ...anchor }, [
+                offset: frame ? { x, y } : undefined, fill: frame ? C.surface : undefined }, [
                 ui.col({ key: "reveal-card", w: frame ? to.width : "full", h: frame ? to.height : "full", shrink: false,
+                    offset: frame ? { x: -x, y: -y } : undefined,
                     opacity: Math.min(1, Math.max(0, (progress - 0.08) / 0.86)) }, [card]),
             ]),
         ]);
