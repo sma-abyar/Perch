@@ -4,7 +4,7 @@
 
 ## Overview
 
-Default to the upper-right work area, 16 logical pixels from both edges. Keep that corner stationary as the card changes height. Mirror expansion for other corners. The overview replaces five competing floating cards with five aligned rows. The most urgent action is legible even when the editor has focus.
+Use Rune UI nodes and host-supported animation and accessibility properties throughout. Treat dimensions as logical points. Where placement is supported, default to the upper-right work area, 16 logical pixels from both edges. Keep that corner stationary as the card changes height. If host geometry controls are unavailable, use manual placement and scroll within a stable window. Never reopen the window to resize on each event. Mirror expansion for other corners. The overview replaces five competing floating cards with five aligned rows. The most urgent action is legible even when the editor has focus.
 
 ```text
 ╭──────────────────────────────────────────╮
@@ -62,5 +62,5 @@ Keep full review content scrollable and footer stationary. Never crop the scope 
 
 - Surface #191919, outline #303030, main text #F3F3F3, secondary #ABABAB, progress #86ACFF, success #65DC86. Reserve amber #FFC266 for review and coral #FF8984 for failure. Pair color with text and different glyphs.
 - Segoe UI Variable, 14 px medium title, 13 px rows, 12 px metadata, tabular digits, Cascadia Mono for commands only. Use consistent 16 px line icons. No nested row cards. Outer radius 20 px, 1 px outline, subtle shadow. Footer buttons use thin pill outlines and 34 px height.
-- Expand detail to 400 px wide, max height 70% of available work area. Animate content over 160 ms with ease-out. Resize the native hit area to visible bounds. When native resizing jitters, snap bounds and fade the contents. Respect reduced motion. No transparent screen-sized input layer.
+- Expand detail to 400 px wide, max height 70% of available work area. Animate content over 160 ms with ease-out. Match the window to visible bounds where supported. Avoid invisible click-blocking regions. When native resizing jitters, snap bounds and fade the contents. Respect reduced motion. No transparent screen-sized input layer.
 - Tab order follows the reading order. Show a 2 px focus ring. Announce state transitions politely, never every clock tick. Provide accessible names for icons. Capture overview, compact, active with and without a plan, review, success, failure and offline at normal and high DPI. Compare the selected run against the clip for spacing, legibility and movement.
