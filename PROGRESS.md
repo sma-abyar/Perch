@@ -63,8 +63,10 @@ Gaps recorded for M0: no live pending permission/form existed read-only; real re
 - Scenarios covered: five-row overview counts; same-title projects + child blocked exact owner reply; double click/two requests/other client resolves first (at most one POST); timeout after server accepted (one POST, no replay, fresh snapshot removes); late snapshot/duplicate event/lost stream/resume; >50 sessions paging + pinned old run; no-service/401/empty/malformed distinct and recoverable; Persian/safe text + multiline/malicious plain text; quiet/restart-style badge freshness/no historical flood; forms no writes; demo isolated; monitor-only disabled; polling/reconnect/wake; compact toggle persists after host Store.Changed with no payload.
 - `node scripts/measure.mjs` (synthetic in-process Node reducer/selector over 20 changes): p50 0.895 ms, p95 2.559 ms, max 6.579 ms. This is **not** end-to-end Desktop frame latency; streaming/polling host targets are not measured on real hardware.
 - Real host screenshots captured with synthetic demo data in isolated profile at 125% scaling; see `docs/screenshots/`.
+- Live isolated end-to-end test (own `RUNE_DIRS_ROOT` + isolated `opencode serve`, user's live service untouched): real pending permission created via `POST /api/session/:id/permission?location[directory]=...` with a session `bash: ask` rule; Perch showed `1 needs review`/`Review bash`; real mouse clicks opened review and **Allow once** produced `Allowed once`, pending empty, saved empty. A local logging proxy recorded exactly one POST to `/api/session/<id>/permission/<id>/reply?location[...]` with body `{"decision":"once"}` → 204. The same flow for a second request with **Deny** produced `Denied`, pending/saved empty, and exactly one POST with body `{"decision":"reject"}` → 204.
+- Real trust/settings lifecycle in an isolated installed profile (no `--plugin-dir`): real **Enable plugin "Perch"?** dialog showed Installed v0.1.0, source path and `server-write` + `windows`; real click **Enable** saved `enabled=true trusted=<hash>` and opened Perch. Settings › Extensions › Plugins showed `Installed · On`; real click **Reload** logged `plugin perch: reloaded...` and reopened Perch; real click switch saved `enabled=false trusted=none`, closed Perch and showed `Installed · Off`.
 
-Untested hardware/host: 30-minute CPU/memory/process-count idle measurement, focus while typing in another application, Windows scaling 150%/200%, negative monitor coordinates, monitor unplug, sleep/restart, minimized Desktop notification policy behavior beyond window visibility, and real live pending permission/form round-trip against the user's running service (prohibited writes to live sessions).
+Untested hardware/host: 30-minute CPU/memory/process-count idle measurement, focus while typing in another application, Windows scaling 150%/200%, negative monitor coordinates, monitor unplug, sleep/restart, minimized Desktop notification policy behavior beyond window visibility, live form hand-off against a real server, and service identity across restart. The live permission test did not run a model-initiated tool approval on the user's real service.
 
 ### M6 · Deliver — complete (with release separation and gaps)
 
@@ -75,8 +77,10 @@ Untested hardware/host: 30-minute CPU/memory/process-count idle measurement, foc
   - `dist/perch-0.1.0.zip` → `092885dd933dd0eebfe8fc59cb7aaa2ad1e4e512c2f1c9bbce42893150dce745`
   - `dist/perch-0.1.0-monitor-only.zip` → `fa29b398d73dd4ff4368e25830501ac0e5147b729a26129a6b9a2b22c8213b6d`
 - [x] Real isolated install state (`Waiting for your OK`) and removal verified; dev `--plugin-dir` load/commands verified.
+- [x] Live permission round-trip verified in an isolated disposable profile (real pending permission → real Allow once and Deny clicks; exactly one POST each with `{"decision":"once"}` / `{"decision":"reject"}`, 204; pending empty; saved empty).
+- [x] Real trust prompt Enable, Settings › Extensions › Plugins Reload and Disable switch verified in the isolated installed profile.
 - [x] Setup, compatibility, screenshots, limitations, privacy, monitoring-only and uninstall documented in README/docs.
-- [x] No live approval round trip was performed on the user's real service; documented as a gap rather than claimed as verified.
+- [x] The user's real live service/sessions were not modified; model-initiated live approval and live form hand-off remain untested and are documented as gaps.
 
 ## Key commands and evidence
 
@@ -88,11 +92,13 @@ node scripts/measure.mjs                                   -> p50 0.895 ms, p95 
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -> both archives + checksums
 opencode-desktop --plugin-index --plugin-dir .\plugin ...   -> perch 0.1.0 (contract 1.21, Dev, On), 6 commands
 opencode-desktop --plugin-index (isolated installed folder) -> Installed, Waiting for your OK
+live isolated round-trip                                   -> Allow once/Deny: one POST each, 204, pending empty, saved empty
+real trust/settings lifecycle                              -> Enable prompt, Reload, Disable switch verified
 ```
 
 ## Risks / gaps
 
-- Live permission reply round trip and real forms hand-off against the running user service were not executed (no read/write side effects allowed on live user service/session); covered by fake-host/guarded-transport tests and simulated demo UI.
-- Trust prompt acceptance, Settings reload and disable switch were not automated in the isolated real profile; install state/removal and dev trusted load were verified.
+- Live permission reply round-trip is verified only on an isolated disposable server with a real pending permission created via the host API; a model-initiated tool approval and live form hand-off against the user's real service remain untested (fake-host/guarded-transport tests and the explicit simulated UI cover forms).
 - Host real window frame latency, idle CPU/memory over 30 minutes, multi-monitor scaling/negative coordinates/unplug/sleep and notification behavior while minimized/quiet on real Desktop remain unmeasured/unverified.
+- Service identity across a restart was not tested (would require stopping the user's live service).
 - Host contract 1.21 lacks event IDs/directory on `ServerEvent`, work-area geometry and dynamic resize; mitigations and stable-window fallback are documented.

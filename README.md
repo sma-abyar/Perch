@@ -82,6 +82,8 @@ opencode-desktop --plugin-dir .\plugin
 
 Evidence, pinned upstream source links and wire mappings are in [docs/compatibility.md](docs/compatibility.md).
 
+Verified on the real OpenCode Desktop 2.6.0 host in an isolated profile: the real **Enable plugin "Perch"?** trust prompt, Settings › Extensions › Plugins Reload and Disable, and a live isolated permission round-trip where real **Allow once** / **Deny** clicks each sent exactly one guarded reply POST (`{"decision":"once"}` / `{"decision":"reject"}`, HTTP 204) and cleared the pending request without saving allow rules. The user's live service/sessions were not used for the write test.
+
 Known limits on contract 1.21 / Desktop 2.6.0:
 
 - No contract method exposes work-area/monitor geometry and only a framed window can be moved by the user. Perch does not guess coordinates; the default overlay is host-placed, and **Perch: Toggle framed movable window** (`perch.movable`, or Settings › Plugins › Perch) opens a framed window whose title bar can be dragged. The primary card uses a stable 376×320 fallback with internal scroll and compact 376×44 mode.
