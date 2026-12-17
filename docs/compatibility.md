@@ -1,0 +1,66 @@
+# Compatibility record
+
+Baseline: OpenCode Desktop 2.6.0 on Windows, contract 1.21, plugin manifest schema pinned at tag `v2.6.0` (commit [`9399e28ed575268f8fedd04d790b7c32c0352b54`](https://github.com/anomalyco/opencode/tree/9399e28ed575268f8fedd04d790b7c32c0352b54), 2026-12-17T07:44:48Z).
+
+## Local diagnostics
+
+- [x] `scripts/probe.ps1` run with PowerShell 7 (`pwsh` 7 downloaded to a temporary folder because it is not installed system-wide):
+  `OpenCode 2.6.0` / `Session list OK` / `permission list OK` / `form list OK`, exit 0.
+- [x] Bundled CLI `opencode-cli.exe --version` reports `opencode v2.6.0`; `service status` reports a loopback URL (`http://127.0.0.1:28894`). No service restart was performed: stopping the user's live service is prohibited by the brief. Service identity after a restart therefore remains **unverified**.
+- [x] Unauthenticated `GET /api/session?limit=1` to the loopback URL returns HTTP 401.
+- [x] Read-only CLI collection reads succeeded. Sanitized response shapes:
+  - `GET /api/session?limit=1` → `{ data: SessionInfo[], cursor: { previous: string, next: string } }`.
+  - `SessionInfo` observed fields: `id:string`, `projectID:string`, `agent?:string`, `model?:{id:string,providerID:string,variant?:string}`, `cost:number`, `tokens:{input:number,output:number,reasoning:number,cache:{read:number,write:number}}`, `time:{created:number,updated:number,busy?:number,idle?:number,viewed?:number,archived?:number}`, `title?:string`, `permissions?:Array<{action,resource,effect}>`, `location:{directory:string}`. Optional `parentID`, `outcome`, `subpath`, `metadata`, `revert` are present in the pinned schema but absent from this sample.
+  - `GET /api/session/{id}` → `{ data: SessionInfo }`.
+  - `GET /api/session/{id}/permission` and `/form` → `{ data: [] }` (no live pending items were present; item shapes are from the pinned schema and synthetic fixtures).
+  - `GET /api/permission/request?location[directory]=<encoded>` → `{ location:{directory}, data: [] }`; the returned directory matched a disposable temp directory. `GET /api/form?location[directory]=...` behaved the same.
+- [x] A session created by the running Desktop window appeared in the CLI list by ID and directory (values redacted). A second disposable directory was verified for location queries; no second session was created because writing to the user's live server is disallowed.
+- [x] Probe script does not call replies and no writes were sent to the live service.
+
+## Pinned upstream references
+
+- [Plugin guide](https://github.com/anomalyco/opencode/blob/9399e28ed575268f8fedd04d790b7c32c0352b54/packages/desktop/crates/opencode-plugin-spec/docs/writing-a-plugin.md)
+- [Contract 1.21 API](https://github.com/anomalyco/opencode/blob/9399e28ed575268f8fedd04d790b7c32c0352b54/packages/desktop/crates/opencode-plugin-spec/docs/api.md)
+- [Manifest schema](https://github.com/anomalyco/opencode/blob/9399e28ed575268f8fedd04d790b7c32c0352b54/packages/desktop/plugins/plugin.schema.json)
+- [Permission HTTP handler](https://github.com/anomalyco/opencode/blob/9399e28ed575268f8fedd04d790b7c32c0352b54/packages/server/src/handlers/permission.ts)
+- [Form HTTP handler](https://github.com/anomalyco/opencode/blob/9399e28ed575268f8fedd04d790b7c32c0352b54/packages/server/src/handlers/form.ts)
+- [Location middleware](https://github.com/anomalyco/opencode/blob/9399e28ed575268f8fedd04d790b7c32c0352b54/packages/server/src/location.ts)
+- [API wire types](https://github.com/anomalyco/opencode/blob/9399e28ed575268f8fedd04d790b7c32c0352b54/packages/cli-rs/crates/api-types/src/types.rs)
+- [Plugin client operations](https://github.com/anomalyco/opencode/blob/9399e28ed575268f8fedd04d790b7c32c0352b54/packages/cli-rs/crates/plugin/src/operations.json)
+- [Host request dispatch / location scope](https://github.com/anomalyco/opencode/blob/9399e28ed575268f8fedd04d790b7c32c0352b54/packages/desktop/crates/opencode-kit/src/integration.rs)
+- [Host event delivery](https://github.com/anomalyco/opencode/blob/9399e28ed575268f8fedd04d790b7c32c0352b54/packages/desktop/apps/desktop/src/plugin_host/runtime/lifecycle/signals.rs)
+- [Host auxiliary windows](https://github.com/anomalyco/opencode/blob/9399e28ed575268f8fedd04d790b7c32c0352b54/packages/desktop/apps/desktop/src/plugin_host/aux_windows/machine.rs)
+
+## Wire mapping and assumptions
+
+| Concept | Pinned wire fields | Notes |
+| --- | --- | --- |
+| Service | `ServerInfo.key = "local"`, `Servers.Endpoint("local")` | Perch only talks to `{ server: "local" }`; a tab switch to a remote server never changes the target. `Server.RequestAsync` non-GET requires host `server-write` consent. |
+| Session | `SessionInfo.id`, `location.directory`, `projectID` | Key = service + location + session ID. Distinct projects with identical titles remain distinct. |
+| Child/owner | `SessionInfo.parentID`; permission/form `sessionID` | A subagent child is grouped under its root session for rows; replies use the actual request `sessionID` owner. |
+| Pending permission | `PermissionRequest { id, sessionID, action, resources[], save?, metadata?, source?, message? }` | `GET /api/session/{id}/permission`, `GET /api/session/{id}/permission/{requestID}`, location-scoped `GET /api/permission/request?location[directory]=...`. Session `permissions` config rules are **never** treated as pending requests. |
+| Pending form | `FormInfo { id, sessionID, title, fields, metadata? }` | Location-scoped `GET /api/form?location[directory]=...` plus `GET /api/session/{id}/form`. Forms are answer-only in OpenCode; Perch never replies to forms. |
+| Reply | `POST /api/session/{sessionID}/permission/{requestID}/reply` with `{ decision: "once" \| "reject" }` (schema also allows `"always"`, never used) | Success is 204. Declared errors: 400, 401, 404. Missing/already-resolved request returns 404 (`PermissionNotFoundError`); wrong owner returns 404. Perch classifies 404 as "resolved elsewhere/conflict", 400/401/403/409/503 as unavailable, transport/timeout/5xx as unknown delivery and never retries automatically. |
+| Form reply | `POST /api/session/{id}/form/{formID}/reply` | Not called by Perch. |
+| Location scope | `?location[directory]=<encoded>` and `x-opencode-directory: <encoded>` header; `Server.RequestAsync(..., { directory })` appends both | Verified in `location.ts` and `integration.rs`. Location query requests default to the server process cwd when omitted, so Perch always sends tracked locations explicitly. |
+| Busy/running | `session.status` `{ sessionID, status: { type: "busy" } }`; `SessionInfo.time.busy > time.idle` | Tool completion does not prove a turn finished. |
+| Retry | `session.status` `{ sessionID, status: { type: "retry", attempt, message, next, action? } }` | `next` is a timestamp in ms. |
+| Idle | `session.idle` `{ sessionID }`; `session.status` `{ status: { type: "idle" } }` | Idle alone means idle, not success. |
+| Terminal | `SessionInfo.outcome` (`succeeded`/`failed`/`interrupted`) refreshed via `GET /api/session/{id}`; `session.execution.*` events carry outcome in host enrichment | Perch only shows green success after a fresh detail read confirms `outcome === "succeeded"`. |
+| Tool activity | `session.tool.called { sessionID, assistantMessageID, id, input, executed }`; `.success { ..., content, metadata?, executed }`; `.failed { ..., error, content?, metadata?, executed }`; `session.tool.input.started { sessionID, assistantMessageID, id, name }` maps call id → tool name | `id` is the tool call ID; `assistantMessageID` identifies the assistant message/turn context. Activity list is capped at 50 in memory per session. |
+| Events | `session.`, `permission.`, `form.` prefixes with `{ server: "local" }`; validated types: `session.status`, `session.idle`, `session.tool.called`, `session.tool.success`, `session.tool.failed`, `permission.asked`, `permission.replied`, `form.created`, `form.replied`, `form.cancelled`; unknown/malformed events trigger a refresh | Token deltas (`session.text.delta`, `session.reasoning.delta`, etc.) are ignored. |
+| Event identity | **Host limitation:** contract 1.21 `ServerEvent` exposes only `type`, `data`, `serverId` (and optional `directory`, not populated by the current host builder). The host strips top-level SSE `id` and `created`; it adds `eventCreated` to some `data` payloads (`permission.*`, `form.created`, `session.execution.*`, session lifecycle) and moves top-level `location` to `data.eventLocation`. | Perch deduplicates with `eventID`/`executionEventID`/`eventCreated` when present, otherwise a bounded fingerprint of type + identity fields, and reconciles by resnapshot. This is the host-observable equivalent of event-ID deduplication. |
+
+## Host capability notes
+
+- Window registration: `ctx.AddWindow(WindowSpec)` requires capability `windows` (enforced by host bridge `ContributionKind::Window`). `Windows.Open`/`Close`/`IsOpen` are available in the window half; `Windows.Open` on an open window updates attributes and focuses it, so Perch updates content through Rune signals and never reopens it on events.
+- No contract 1.21 method exposes work-area/monitor geometry. `WindowOpenOptions.x/y` are only safe with verified coordinates, so Perch omits them and lets the host place the frameless overlay; a framed, movable fallback contribution is provided for manual placement.
+- `Notifications.Notify` follows host notification policy and supports an `id` deduplication key (`since 1.15`). `App.SetBadge`/header badge retains the review count in quiet mode.
+- `Tabs.Open({ server: "local", sessionId })` is the only verified session link; when it returns null the UI offers Copy session ID and explains how to find the session in OpenCode.
+- Host `ServerEvent` delivery is scoped to the window's active server by the host event bus; explicit `{ server: "local" }` filters correctly, and periodic `RequestAsync({ server: "local" })` reconciliation keeps local data accurate even if a tab switches to a remote server.
+
+## Known unverified items at M0
+
+- No live pending permission/form existed during read-only diagnostics; request/reply and form shapes are validated against the pinned schema and synthetic fixtures, with guarded replies exercised in the fake-host tests and isolated test runs.
+- Service identity across a restart was not checked (would require stopping the user's live service).
+- Install/removal in a clean Windows profile and real Desktop overlay interaction are verified with an isolated `RUNE_DIRS_ROOT` profile as milestones progress; results are recorded in `PROGRESS.md`.

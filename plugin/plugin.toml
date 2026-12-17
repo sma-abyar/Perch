@@ -1,0 +1,7 @@
+#:schema ../schemas/plugin.schema.json
+id = "perch"
+name = "Perch"
+version = "0.1.0"
+contract = "1.21"
+entry = "init.js"
+capabilities = ["windows"]
