@@ -101,6 +101,23 @@ function createView(ui) {
         return ui.text(content, props || {});
     }
 
+    function screenWrap(model, children) {
+        const tr = model.transition || { progress: 1 };
+        const progress = typeof tr.progress === "number" ? Math.max(0, Math.min(1, tr.progress)) : 1;
+        const animated = motion() && progress < 1;
+        return ui.col(
+            {
+                key: "perch-content",
+                w: "full",
+                h: "full",
+                gap: 0,
+                opacity: animated ? 0.35 + 0.65 * progress : 1,
+                offset: animated ? { x: 0, y: Math.round((1 - progress) * 12) } : undefined,
+            },
+            children
+        );
+    }
+
     function glyphNode(glyph, color, label, extra) {
         return ui.text(glyph, { w: 20, size: 14, color, textAlign: "center", label: label, ...(extra || {}) });
     }
@@ -318,10 +335,8 @@ function createView(ui) {
                     keys: ["Escape"],
                     onKey: view.Handler(() => actions.back()),
                     layout: motion(),
-                    enter: motion() ? "fade slide-down" : undefined,
-                    exit: motion() ? "fade" : undefined,
                 },
-                [headerNode(view, model, actions, { compact: true })]
+                [screenWrap(model, [headerNode(view, model, actions, { compact: true })])]
             );
         }
         const rows = model.rows.map((row) => rowNode(view, row, actions));
@@ -334,10 +349,8 @@ function createView(ui) {
                 keys: ["Escape"],
                 onKey: view.Handler(() => actions.back()),
                 layout: motion(),
-                enter: motion() ? "fade slide-down" : undefined,
-                exit: motion() ? "fade" : undefined,
             },
-            [headerNode(view, model, actions, { compact: false }), body, footerNode(view, model, actions)]
+            [screenWrap(model, [headerNode(view, model, actions, { compact: false }), body, footerNode(view, model, actions)])]
         );
     }
 
@@ -397,10 +410,8 @@ function createView(ui) {
                 keys: ["Escape"],
                 onKey: view.Handler(() => actions.back()),
                 layout: motion(),
-                enter: motion() ? "fade" : undefined,
-                exit: motion() ? "fade" : undefined,
             },
-            [headerNode(view, model, actions, { compact: false }), body]
+            [screenWrap(model, [headerNode(view, model, actions, { compact: false }), body])]
         );
     }
 
@@ -517,10 +528,8 @@ function createView(ui) {
                 keys: ["Escape"],
                 onKey: view.Handler(() => actions.back()),
                 layout: motion(),
-                enter: motion() ? "fade slide-up" : undefined,
-                exit: motion() ? "fade" : undefined,
             },
-            [header, body, ui.row({ ...FOOTER, key: "run-footer", layout: motion() }, footerChildren)]
+            [screenWrap(model, [header, body, ui.row({ ...FOOTER, key: "run-footer", layout: motion() }, footerChildren)])]
         );
     }
 
@@ -623,10 +632,8 @@ function createView(ui) {
                     keys: ["Escape"],
                     onKey: view.Handler(() => actions.back()),
                     layout: motion(),
-                    enter: motion() ? "fade slide-up" : undefined,
-                    exit: motion() ? "fade" : undefined,
                 },
-                [header, body, ui.row({ ...FOOTER, key: "review-footer", layout: motion() }, footerChildren)]
+                [screenWrap(model, [header, body, ui.row({ ...FOOTER, key: "review-footer", layout: motion() }, footerChildren)])]
             );
         }
 
@@ -746,10 +753,8 @@ function createView(ui) {
                 keys: ["Escape"],
                 onKey: view.Handler(() => actions.back()),
                 layout: motion(),
-                enter: motion() ? "fade slide-up" : undefined,
-                exit: motion() ? "fade" : undefined,
             },
-            [header, body, footerNode]
+            [screenWrap(model, [header, body, footerNode])]
         );
     }
 
@@ -852,10 +857,14 @@ function createView(ui) {
                 keys: ["Escape"],
                 onKey: view.Handler(() => actions.back()),
                 layout: motion(),
-                enter: motion() ? "fade slide-up" : undefined,
-                exit: motion() ? "fade" : undefined,
             },
-            [header, ui.box({ key: "picker-search-wrap", w: "full", px: 14, pb: 6, layout: motion() }, [search]), body]
+            [
+                screenWrap(model, [
+                    header,
+                    ui.box({ key: "picker-search-wrap", w: "full", px: 14, pb: 6, layout: motion() }, [search]),
+                    body,
+                ]),
+            ]
         );
     }
 

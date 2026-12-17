@@ -360,7 +360,7 @@ function createInitialState(now) {
         initialized: false,
         demo: false,
         streamUp: true,
-        preferences: { quiet: false, compact: false, framed: false },
+        preferences: { quiet: false, compact: false, framed: true },
         pins: [],
         sessions: {},
         pendingPermissions: {},
@@ -1609,11 +1609,12 @@ function isPrefName(name) {
 }
 
 function normalizePreferences(raw) {
-    const out = { quiet: false, compact: false, framed: false };
+    const out = { quiet: false, compact: false, framed: true };
     if (isObj(raw)) {
         for (const name of PREF_NAMES) {
             if (typeof raw[name] === "boolean") out[name] = raw[name];
         }
+        if (isNum(raw.windowRevision)) out.windowRevision = raw.windowRevision;
     }
     return out;
 }

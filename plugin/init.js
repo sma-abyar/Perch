@@ -9,6 +9,13 @@ const WINDOW_PRIMARY = "perch";
 const WINDOW_FRAMED = "perch-framed";
 const MAX_SNAPSHOT_PAGES = 20;
 const OWNER_LEASE_MS = 5000;
+const PREFS_REVISION = 2;
+const WINDOW_WIDTH = 376;
+const OVERVIEW_HEIGHT_MAX = 320;
+const OVERVIEW_CHROME = 86;
+const OVERVIEW_ROW = 38;
+const DETAIL_HEIGHT = 320;
+const MESSAGE_HEIGHT = 220;
 
 module.exports = plugin.defineWindow((ctx) => {
     const taskApi = task;
@@ -21,7 +28,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     const { Sessions, Server, Servers, Store, Notifications, Tabs, App, System, Toast, Windows } = ctx.services;
 
-    const prefsStore = Store.Value("preferences", { quiet: false, compact: false, framed: false });
+    const prefsStore = Store.Value("preferences", { quiet: false, compact: false, framed: true, windowRevision: PREFS_REVISION });
     const pinsStore = Store.Value("pinned", []);
     const ownerMem =
         typeof Store.Memory === "function"
@@ -34,7 +41,18 @@ module.exports = plugin.defineWindow((ctx) => {
     const transport = T.createTransport({ Server, Servers });
 
     let state = D.createInitialState(System.Now());
-    state.preferences = D.normalizePreferences(prefsStore.Get());
+    const rawPrefs = prefsStore.Get();
+    const legacyPrefs = !rawPrefs || typeof rawPrefs !== "object" || Array.isArray(rawPrefs) || rawPrefs.windowRevision !== PREFS_REVISION;
+    state.preferences = D.normalizePreferences(rawPrefs);
+    if (legacyPrefs) state.preferences.framed = true;
+    state.preferences.windowRevision = PREFS_REVISION;
+    if (legacyPrefs) {
+        try {
+            prefsStore.Set({ ...state.preferences });
+        } catch (error) {
+            // keep the in-memory migrated preference
+        }
+    }
     state.pins = D.normalizePins(pinsStore.Get());
 
     let disposed = false;
@@ -49,6 +67,10 @@ module.exports = plugin.defineWindow((ctx) => {
 
     let lastPublishAt = 0;
     let lastBadge = 0;
+    let lastWindowHeight = null;
+    let screenKey = "";
+    let transitionProgress = 1;
+    let transitionTimer = null;
     let publishTimer = null;
     let notifyTimer = null;
     let dirtyTimer = null;
@@ -128,6 +150,8 @@ module.exports = plugin.defineWindow((ctx) => {
         if (disposed) return;
         lastPublishAt = System.Now();
         syncBadge();
+        syncScreenTransition();
+        applyWindowHeight(false);
         try {
             changed.Fire();
         } catch (error) {
@@ -963,19 +987,102 @@ module.exports = plugin.defineWindow((ctx) => {
         return state.preferences.framed ? WINDOW_FRAMED : WINDOW_PRIMARY;
     }
 
+    function currentScreenKey() {
+        const level = state.ui.level;
+        if (level === "review" && state.ui.review) return "review:" + state.ui.review.key;
+        if (level === "picker") return "picker";
+        if (level === "run" && state.ui.selectedSessionKey && D.selectRunDetail(state, state.ui.selectedSessionKey)) {
+            return "run:" + state.ui.selectedSessionKey;
+        }
+        if (!isOwner && !state.demo) return "empty:owned";
+        const empty = D.selectEmptyState(state);
+        if (empty) return "empty:" + empty.kind;
+        return "overview";
+    }
+
+    function syncScreenTransition() {
+        const key = currentScreenKey();
+        if (!screenKey) {
+            screenKey = key;
+            transitionProgress = 1;
+            return;
+        }
+        if (key === screenKey) return;
+        screenKey = key;
+        if (transitionTimer) {
+            transitionTimer.cancel();
+            transitionTimer = null;
+        }
+        transitionProgress = 0;
+        const started = System.Now();
+        const step = () => {
+            transitionTimer = null;
+            if (disposed) return;
+            const t = Math.min(1, (System.Now() - started) / 180);
+            transitionProgress = t >= 1 ? 1 : 1 - Math.pow(1 - t, 3);
+            if (t < 1) transitionTimer = schedule(0.024, step);
+            schedulePublish(true);
+        };
+        transitionTimer = schedule(0.024, step);
+    }
+
+    function desiredWindowHeight() {
+        if (state.preferences.compact) return 44;
+        const level = state.ui.level;
+        if (level === "run" || level === "review" || level === "picker") return DETAIL_HEIGHT;
+        if (!isOwner && !state.demo) return MESSAGE_HEIGHT;
+        if (D.selectEmptyState(state)) return MESSAGE_HEIGHT;
+        const rows = D.selectRows(state);
+        return Math.min(OVERVIEW_HEIGHT_MAX, OVERVIEW_CHROME + Math.max(1, rows.length) * OVERVIEW_ROW);
+    }
+
     function windowOptions() {
-        return { width: 376, height: state.preferences.compact ? 44 : 320 };
+        return { width: WINDOW_WIDTH, height: desiredWindowHeight() };
+    }
+
+    function windowFocused(id) {
+        try {
+            if (!Windows || typeof Windows.List !== "function") return false;
+            const list = Windows.List();
+            if (!Array.isArray(list)) return false;
+            const info = list.find((item) => item && item.id === id);
+            return Boolean(info && info.focused);
+        } catch (error) {
+            return false;
+        }
+    }
+
+    function applyWindowHeight(force) {
+        if (disposed) return;
+        const id = activeWindowId();
+        if (!Windows.IsOpen(id)) return;
+        const height = desiredWindowHeight();
+        if (height === lastWindowHeight) return;
+        if (!force && !windowFocused(id)) return;
+        lastWindowHeight = height;
+        try {
+            Windows.Open(id, { width: WINDOW_WIDTH, height });
+        } catch (error) {
+            lastWindowHeight = null;
+        }
     }
 
     function openPerchWindow() {
         const id = activeWindowId();
-        if (!Windows.IsOpen(id)) Windows.Open(id, windowOptions());
+        if (Windows.IsOpen(id)) return;
+        const options = windowOptions();
+        lastWindowHeight = options.height;
+        Windows.Open(id, options);
     }
 
     function togglePerchWindow() {
         const id = activeWindowId();
-        if (Windows.IsOpen(id)) Windows.Close(id);
-        else Windows.Open(id, windowOptions());
+        if (Windows.IsOpen(id)) {
+            lastWindowHeight = null;
+            Windows.Close(id);
+        } else {
+            openPerchWindow();
+        }
     }
 
     function setPreference(name, value) {
@@ -985,14 +1092,16 @@ module.exports = plugin.defineWindow((ctx) => {
         const wasFramed = state.preferences.framed;
         dispatch({ type: "SET_PREFERENCE", name, value: next }, { immediate: true });
         if (name === "compact") {
-            const id = activeWindowId();
-            if (Windows.IsOpen(id)) Windows.Open(id, windowOptions());
+            applyWindowHeight(true);
         } else if (name === "framed" && state.preferences.framed !== wasFramed) {
             const from = wasFramed ? WINDOW_FRAMED : WINDOW_PRIMARY;
             const to = activeWindowId();
             if (Windows.IsOpen(from)) {
+                lastWindowHeight = null;
                 Windows.Close(from);
-                Windows.Open(to, windowOptions());
+                const options = windowOptions();
+                lastWindowHeight = options.height;
+                Windows.Open(to, options);
             }
         }
     }
@@ -1424,14 +1533,14 @@ module.exports = plugin.defineWindow((ctx) => {
             const next = !state.preferences.framed;
             const wasOpen = Windows.IsOpen(WINDOW_PRIMARY) || Windows.IsOpen(WINDOW_FRAMED);
             setPreference("framed", next);
-            if (!wasOpen) Windows.Open(activeWindowId(), windowOptions());
+            if (!wasOpen) openPerchWindow();
             try {
                 if (Toast && typeof Toast.Info === "function") {
                     Toast.Info(
                         "Perch window",
                         next
                             ? "Framed movable window enabled — drag its title bar to move it."
-                            : "Floating overlay enabled — OpenCode manages placement."
+                            : "Floating overlay enabled — OpenCode manages placement and it cannot be dragged."
                     );
                 }
             } catch (error) {
@@ -1472,6 +1581,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 writeReason: "Another OpenCode window owns monitoring.",
                 canOpenLink: false,
                 linkNotice: null,
+                transition: { key: screenKey, progress: transitionProgress },
             };
         }
         const rows = D.selectRows(state);
@@ -1496,23 +1606,24 @@ module.exports = plugin.defineWindow((ctx) => {
             writeReason: gate.reason,
             canOpenLink,
             linkNotice: state.ui.linkNotice,
+            transition: { key: screenKey, progress: transitionProgress },
         };
     }
 
     function renderPerch(view, props, windowId) {
+        // Read the signal so the host invalidates this surface; keep the returned tree reconciled
+        // directly instead of behind a Memo so keyed presence transitions can play.
+        changed.Version();
         const ownedElsewhere = !isOwner && !state.demo;
-        const version = `${changed.Version()}:${props && props.focused ? 1 : 0}:${props && props.width}:${props && props.height}:${view && view.reducedMotion ? 1 : 0}:${state.preferences.compact ? 1 : 0}:${state.preferences.framed ? 1 : 0}:${state.demo ? 1 : 0}:${windowId}`;
-        return view.Memo("perch-body", version, () => {
-            const model = buildModel(ownedElsewhere);
-            return viewRenderer.render(view, model, actions, props);
-        });
+        const model = buildModel(ownedElsewhere);
+        return viewRenderer.render(view, model, actions, props);
     }
 
-    // Register windows (primary frameless overlay and framed movable fallback).
+    // Register windows: framed movable default and frameless floating fallback.
     ctx.AddWindow({
         id: WINDOW_PRIMARY,
         title: "Perch",
-        width: 376,
+        width: WINDOW_WIDTH,
         height: state.preferences.compact ? 44 : 320,
         minWidth: 320,
         minHeight: 44,
@@ -1522,12 +1633,14 @@ module.exports = plugin.defineWindow((ctx) => {
         transparent: true,
         clickThrough: false,
         render: (view, props) => renderPerch(view, props, WINDOW_PRIMARY),
-        onClose: () => {},
+        onClose: () => {
+            lastWindowHeight = null;
+        },
     });
     ctx.AddWindow({
         id: WINDOW_FRAMED,
-        title: "Perch (framed)",
-        width: 376,
+        title: "Perch",
+        width: WINDOW_WIDTH,
         height: state.preferences.compact ? 44 : 320,
         minWidth: 320,
         minHeight: 44,
@@ -1537,7 +1650,9 @@ module.exports = plugin.defineWindow((ctx) => {
         transparent: false,
         clickThrough: false,
         render: (view, props) => renderPerch(view, props, WINDOW_FRAMED),
-        onClose: () => {},
+        onClose: () => {
+            lastWindowHeight = null;
+        },
     });
 
     const demoTitle = "Perch: Toggle simulated demo";
@@ -1565,7 +1680,7 @@ module.exports = plugin.defineWindow((ctx) => {
     ctx.AddCommand({
         id: "movable",
         title: "Perch: Toggle framed movable window",
-        description: "Use a framed window with an OS title bar you can drag on screen",
+        description: "Toggle between the framed movable window and the frameless floating overlay",
         run: () => actions.toggleFramed(),
     });
     ctx.AddCommand({
@@ -1627,7 +1742,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             {
                                 id: "settings-perch-framed",
                                 title: "Framed movable window",
-                                description: "Use a normal framed window and drag its title bar to move it on screen (work-area geometry is unavailable through the plugin contract).",
+                                description: "Use a framed window with an OS title bar you can drag on screen (default). Turn off for a frameless overlay placed by OpenCode.",
                             },
                             ui.switch({
                                 key: "perch-framed-switch",
@@ -1702,6 +1817,17 @@ module.exports = plugin.defineWindow((ctx) => {
         // optional signal
     }
     try {
+        if (Windows && Windows.Changed && typeof Windows.Changed.Connect === "function") {
+            const conn = Windows.Changed.Connect(() => {
+                if (disposed) return;
+                applyWindowHeight(false);
+            });
+            if (conn) editorConnections.push(conn);
+        }
+    } catch (error) {
+        // optional signal
+    }
+    try {
         const conn = searchEditor.Changed.Connect((text) => {
             if (disposed) return;
             if (state.ui.level === "picker") schedulePickerSearch(text);
@@ -1750,6 +1876,10 @@ module.exports = plugin.defineWindow((ctx) => {
         if (publishTimer) {
             publishTimer.cancel();
             publishTimer = null;
+        }
+        if (transitionTimer) {
+            transitionTimer.cancel();
+            transitionTimer = null;
         }
         if (notifyTimer) {
             notifyTimer.cancel();

@@ -1,6 +1,6 @@
 # Screenshots
 
-These captures show the real Perch Rune UI rendered by OpenCode Desktop 2.6.0 inside an isolated `RUNE_DIRS_ROOT` profile at Windows 125% scaling (physical 470×400 = 376×320 logical points; compact 470×55 = 376×44 logical).
+These captures show an earlier frameless-card build of Perch rendered by OpenCode Desktop 2.6.0 inside an isolated `RUNE_DIRS_ROOT` profile at Windows 125% scaling (physical 470×400 = 376×320 logical points; compact 470×55 = 376×44 logical). The current default window is framed/movable and content-sized, so the shipped UI now includes an OS title bar and fits its height to the rows.
 
 - They use the explicit **SIMULATED** demo dataset only (triggered by the test harness copy, not automatically by the shipped plugin).
 - The temporary test copy only added an automatic `toggleDemo()` + `Windows.Open` after startup to make the capture repeatable; no shipped plugin file auto-opens a window or fabricates data.

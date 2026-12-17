@@ -344,8 +344,17 @@ test("animations are smooth by default and suppressed under reduced motion", () 
     let tree = view.render(fakeView({ reducedMotion: false }), modelFor(s), actions, { width: 376, height: 320 });
     const nodes = allNodes(tree);
     const root = nodes[0];
-    assert.match(String(root.props.enter || ""), /fade/);
+    assert.equal(root.props.key, "perch-root");
     assert.equal(root.props.layout, true);
+    // screen transition is a deterministic opacity/offset frame loop driven by model.transition
+    const still = nodes.find((n) => n.type === "col" && n.props.key === "perch-content");
+    assert.equal(still.props.opacity, 1);
+    assert.equal(still.props.offset, undefined);
+    let entering = allNodes(view.render(fakeView({ reducedMotion: false }), modelFor(s, { transition: { key: "overview", progress: 0.5 } }), actions, { width: 376, height: 320 })).find(
+        (n) => n.type === "col" && n.props.key === "perch-content"
+    );
+    assert.ok(entering.props.opacity > 0.3 && entering.props.opacity < 1);
+    assert.ok(entering.props.offset && entering.props.offset.y > 0);
     const row = nodes.find((n) => n.type === "row" && n.props.role === "button" && /A\. Running/.test(String(n.props.label)));
     assert.ok(row);
     assert.equal(row.props.layout, true);
@@ -359,16 +368,22 @@ test("animations are smooth by default and suppressed under reduced motion", () 
     assert.ok(btn.props.pressScale > 0 && btn.props.pressScale < 1);
     assert.ok(btn.props.bounce > 0);
     assert.equal(btn.props.hoverTransition, 0.16);
-    // run detail has loader and slide-up body when motion is allowed
+    // run detail has loader and slide-up body
     s = D.reduce(s, { type: "OPEN_SESSION", key: D.sessionKey("local", "C:\\A", "run1"), now: NOW });
-    tree = view.render(fakeView({ reducedMotion: false }), modelFor(s), actions, { width: 376, height: 320 });
+    tree = view.render(fakeView({ reducedMotion: false }), modelFor(s, { transition: { key: "run", progress: 0.5 } }), actions, { width: 376, height: 320 });
     assert.ok(allNodes(tree).some((n) => n.type === "loader"));
     assert.ok(allNodes(tree).some((n) => n.type === "col" && n.props.key === "run-body" && /slide-up/.test(String(n.props.enter || ""))));
-    // reduced motion: no enter/exit/loop/pressScale/loader animations
-    tree = view.render(fakeView({ reducedMotion: true }), modelFor(s), actions, { width: 376, height: 320 });
+    const enteringRun = allNodes(tree).find((n) => n.type === "col" && n.props.key === "perch-content");
+    assert.ok(enteringRun.props.opacity < 1 && enteringRun.props.offset.y > 0);
+    // reduced motion: no transition opacity/offset, loop, pressScale or loader animations
+    tree = view.render(fakeView({ reducedMotion: true }), modelFor(s, { transition: { key: "run", progress: 0.5 } }), actions, { width: 376, height: 320 });
     const reducedNodes = allNodes(tree);
     assert.equal(reducedNodes[0].props.layout, false);
-    assert.equal(reducedNodes[0].props.enter, undefined);
+    const reducedContent = reducedNodes.find((n) => n.type === "col" && n.props.key === "perch-content");
+    assert.equal(reducedContent.props.opacity, 1);
+    assert.equal(reducedContent.props.offset, undefined);
+    assert.ok(!reducedNodes.some((n) => typeof n.props.enter === "string"));
+    assert.ok(!reducedNodes.some((n) => typeof n.props.exit === "string"));
     assert.ok(!reducedNodes.some((n) => typeof n.props.loop === "string"));
     assert.ok(!reducedNodes.some((n) => n.type === "loader"));
     const back = findButton(tree, "Back to overview");
