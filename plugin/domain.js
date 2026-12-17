@@ -1604,6 +1604,10 @@ function normalizePins(raw) {
     return out;
 }
 
+function isPrefName(name) {
+    return PREF_NAMES.indexOf(name) >= 0;
+}
+
 function normalizePreferences(raw) {
     const out = { quiet: false, compact: false, framed: false };
     if (isObj(raw)) {
@@ -1910,6 +1914,72 @@ function reduce(state, action) {
         next.notifiedPending = notified;
         return next;
     }
+    if (type === "PENDING_RECONCILE") {
+        if (action.generation !== undefined && action.generation !== state.generation) return state;
+        if (!isStr(action.directory)) return state;
+        const now = isNum(action.now) ? action.now : state.now;
+        const directory = action.directory;
+        const next = base(state);
+        next.now = now;
+        const notified = { ...state.notifiedPending };
+        const newPending = { ...state.newPending };
+        if (Array.isArray(action.permissions)) {
+            const perms = {};
+            for (const key of Object.keys(state.pendingPermissions)) {
+                if (state.pendingPermissions[key].directory === directory) {
+                    notified && delete notified[key];
+                    delete newPending[key];
+                } else {
+                    perms[key] = state.pendingPermissions[key];
+                }
+            }
+            for (const raw of action.permissions) {
+                const item = normalizePendingPermission(raw, now);
+                if (!item || item.directory !== directory) continue;
+                const existed = Boolean(state.pendingPermissions[item.key]);
+                perms[item.key] = item;
+                if (!existed && next.initialized && !state.notifiedPending[item.key]) {
+                    newPending[item.key] = true;
+                    next.newPending = { ...newPending };
+                    // notify policy will mark it notified when flushed
+                }
+            }
+            next.pendingPermissions = perms;
+        }
+        if (Array.isArray(action.forms)) {
+            const forms = {};
+            for (const key of Object.keys(state.pendingForms)) {
+                if (state.pendingForms[key].directory === directory) {
+                    delete notified[key];
+                    delete newPending[key];
+                } else {
+                    forms[key] = state.pendingForms[key];
+                }
+            }
+            for (const raw of action.forms) {
+                const item = normalizePendingForm(raw, now);
+                if (!item || item.directory !== directory) continue;
+                const existed = Boolean(state.pendingForms[item.key]);
+                forms[item.key] = item;
+                if (!existed && next.initialized && !state.notifiedPending[item.key]) newPending[item.key] = true;
+            }
+            next.pendingForms = forms;
+        }
+        next.notifiedPending = notified;
+        next.newPending = newPending;
+        const review = state.ui.review;
+        if (review && review.binding.location === directory) {
+            const current = next.pendingPermissions[review.key] || next.pendingForms[review.key];
+            if (!current) {
+                if (review.status !== "accepted" && review.status !== "conflict" && review.status !== "resolved") {
+                    next.ui.review = { ...review, status: "resolved", message: "Resolved in OpenCode" };
+                }
+            } else if (current.digest !== review.binding.digest) {
+                next.ui.review = { ...review, status: "changed", message: "Request changed in OpenCode" };
+            }
+        }
+        return next;
+    }
     if (type === "SET_NOTICE") {
         const next = base(state);
         next.ui.notice = typeof action.message === "string" && action.message ? action.message : null;
@@ -1933,6 +2003,9 @@ module.exports = {
     PIN_LIMIT,
     ACTIVITY_LIMIT,
     ALLOWED_DECISIONS,
+    isObj,
+    isStr,
+    isNum,
     STATE_LABEL,
     GLYPH,
     sessionKey,
@@ -1952,6 +2025,7 @@ module.exports = {
     normalizeStatus,
     normalizePermission,
     normalizeForm,
+    isPrefName,
     normalizePreferences,
     normalizePins,
     summarizePermission,

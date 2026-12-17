@@ -3,5 +3,12 @@ id = "perch"
 name = "Perch"
 version = "0.1.0"
 contract = "1.21"
+description = "Watch five local OpenCode sessions and review permission requests."
 entry = "init.js"
-capabilities = ["windows"]
+capabilities = ["windows", "server-write"]
+
+[[stores]]
+name = "preferences"
+
+[[stores]]
+name = "pinned"

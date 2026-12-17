@@ -1,0 +1,748 @@
+const D = require("./domain.js");
+
+function createView(ui) {
+    const C = {
+        surface: ui.hex("#191919"),
+        outline: ui.hex("#303030"),
+        block: ui.hex("#141414"),
+        hover: ui.hex("#242428"),
+        press: ui.hex("#2D2D33"),
+        text: ui.hex("#F3F3F3"),
+        secondary: ui.hex("#ABABAB"),
+        progress: ui.hex("#86ACFF"),
+        success: ui.hex("#65DC86"),
+        review: ui.hex("#FFC266"),
+        failure: ui.hex("#FF8984"),
+    };
+
+    const ROOT = Object.freeze({
+        w: "full",
+        h: "full",
+        fill: C.surface,
+        border: C.outline,
+        borderWidth: 1,
+        radius: 20,
+        clip: true,
+        shadow: "floating",
+        color: C.text,
+        direction: "col",
+    });
+
+    const HEADER = Object.freeze({
+        h: 44,
+        px: 14,
+        align: "center",
+        gap: 8,
+        shrink: false,
+    });
+
+    const ROW = Object.freeze({
+        h: 38,
+        px: 14,
+        align: "center",
+        gap: 8,
+        focusable: true,
+        role: "button",
+        hover: C.hover,
+        press: C.press,
+        hoverTransition: 0.16,
+    });
+
+    const LABEL = Object.freeze({ size: 12, color: C.secondary });
+    const TITLE = Object.freeze({ size: 14, weight: "medium", color: C.text });
+    const SMALL = Object.freeze({ size: 12, color: C.secondary });
+    const MUTED = Object.freeze({ size: 13, color: C.secondary });
+    const BODY = Object.freeze({ w: "full", grow: 1, gap: 8, pad: 14 });
+    const FOOTER = Object.freeze({ w: "full", px: 14, py: 10, align: "center", gap: 8, shrink: false });
+
+    function stateColor(state) {
+        if (state === "pending") return C.review;
+        if (state === "running") return C.progress;
+        if (state === "retrying") return C.review;
+        if (state === "failed" || state === "interrupted") return C.failure;
+        if (state === "completed") return C.success;
+        return C.secondary;
+    }
+
+    function connectionInfo(state) {
+        const conn = state.connection;
+        if (state.demo) return { glyph: "◇", label: "Simulated demo data", color: C.review };
+        if (conn.state === "live" || conn.state === "empty") return { glyph: "●", label: "Connected to local OpenCode", color: C.success };
+        if (conn.state === "stale") return { glyph: "○", label: "Offline — last sync " + (D.formatClock(conn.lastSync) || "unknown"), color: C.secondary };
+        if (conn.state === "unauthorized") return { glyph: "!", label: "OpenCode needs authorization", color: C.review };
+        if (conn.state === "malformed") return { glyph: "?", label: "Unexpected response from OpenCode", color: C.review };
+        if (conn.state === "connecting") return { glyph: "…", label: "Connecting to OpenCode", color: C.secondary };
+        if (conn.state === "demo") return { glyph: "◇", label: "Simulated demo data", color: C.review };
+        return { glyph: "×", label: "OpenCode service unavailable", color: C.failure };
+    }
+
+    function reviewTitle(review) {
+        const status = review.status;
+        if (review.kind === "permission") {
+            if (status === "accepted") return review.decision === "reject" ? "Denied" : "Allowed once";
+            if (status === "conflict" || status === "resolved") return "Resolved elsewhere";
+            if (status === "changed") return "Request changed";
+            if (status === "stale") return "Review again";
+            if (status === "unavailable" || status === "refused") return "Couldn't send";
+            if (status === "unknown") return "Delivery not confirmed";
+            return "Permission needed";
+        }
+        if (status === "conflict" || status === "resolved") return "Resolved elsewhere";
+        if (status === "changed") return "Question changed";
+        if (status === "stale") return "Review again";
+        return "Answer needed";
+    }
+
+    function textNode(content, props) {
+        return ui.text(content, props || {});
+    }
+
+    function glyphNode(glyph, color, label, extra) {
+        return ui.text(glyph, { w: 20, size: 14, color, textAlign: "center", label: label, ...(extra || {}) });
+    }
+
+    function buttonNode(spec) {
+        return ui.button(spec);
+    }
+
+    function backButton(view, actions, label) {
+        return buttonNode({
+            key: "back",
+            text: "‹",
+            label: label || "Back",
+            variant: "ghost",
+            size: "small",
+            onPress: view.Handler(() => actions.back()),
+        });
+    }
+
+    function headerNode(view, model, actions, opts) {
+        const state = model.state;
+        const header = model.header;
+        const conn = connectionInfo(state);
+        const compact = Boolean(opts && opts.compact);
+        const children = [];
+        children.push(glyphNode("◉", header.running > 0 ? C.progress : C.secondary, "Perch status"));
+        children.push(textNode(`${header.running} running`, { size: 13, weight: "medium", color: C.text, tabular: true }));
+        if (header.review > 0) {
+            children.push(
+                ui.box(
+                    {
+                        key: "review-link",
+                        role: "button",
+                        focusable: true,
+                        label: `${header.review} needs review`,
+                        hover: C.hover,
+                        press: C.press,
+                        px: 8,
+                        h: 26,
+                        radius: 13,
+                        align: "center",
+                        onPress: view.Handler(() => actions.openFirstPending()),
+                    },
+                    [textNode(`${header.review} needs review`, { size: 12, weight: "medium", color: C.review, tabular: true })]
+                )
+            );
+        }
+        if (compact) {
+            for (const mark of header.marks) {
+                children.push(glyphNode(mark.glyph, stateColor(mark.state), mark.label, { size: 12, w: 14 }));
+            }
+        }
+        children.push(ui.spacer());
+        if (state.demo) {
+            children.push(textNode("SIMULATED", { size: 11, weight: "semibold", color: C.review, label: "Simulated data" }));
+        }
+        children.push(textNode(conn.glyph, { size: 12, color: conn.color, label: conn.label }));
+        children.push(
+            buttonNode({
+                key: compact ? "expand" : "compact",
+                text: compact ? "Expand" : "Compact",
+                variant: "ghost",
+                size: "small",
+                onPress: view.Handler(() => actions.toggleCompact()),
+            })
+        );
+        const summary = `Perch overview: ${header.running} running, ${header.review} needs review`;
+        return ui.row(
+            {
+                ...HEADER,
+                key: "header",
+                h: compact ? 44 : 44,
+                label: summary,
+            },
+            children
+        );
+    }
+
+    function footerNode(view, model, actions) {
+        const state = model.state;
+        const conn = connectionInfo(state);
+        const children = [];
+        if (state.demo) {
+            children.push(textNode("SIMULATED · no requests are sent", { size: 12, color: C.review }));
+        } else if (state.connection.state === "stale") {
+            children.push(textNode("Offline · last sync " + (D.formatClock(state.connection.lastSync) || "unknown"), { size: 12, color: C.secondary, grow: 1, truncate: true }));
+            children.push(buttonNode({ key: "retry", text: "Retry", size: "small", variant: "ghost", onPress: view.Handler(() => actions.retry()) }));
+        } else if (state.connection.degraded && state.connection.degraded.length > 0) {
+            children.push(textNode("Partial coverage: " + state.connection.degraded.map(D.singleLine).join(", "), { size: 12, color: C.review, grow: 1, truncate: true }));
+        } else {
+            const sync = D.formatClock(state.connection.lastSync);
+            const parts = [`${state.pins.length}/${D.PIN_LIMIT} pinned`];
+            if (state.preferences.quiet) parts.push("Quiet");
+            if (sync) parts.push("Last sync " + sync);
+            children.push(textNode(parts.join(" · "), { size: 12, color: C.secondary, grow: 1, truncate: true }));
+            children.push(textNode(conn.glyph, { size: 11, color: conn.color, label: conn.label }));
+        }
+        return ui.row({ ...FOOTER, key: "footer" }, children);
+    }
+
+    function rowNode(view, row, actions) {
+        const color = stateColor(row.state);
+        const elapsed = row.elapsedMs !== undefined ? D.formatElapsed(row.elapsedMs) : "";
+        const child = row.childLabel ? `Child: ${row.childLabel}` : "";
+        const label = `${row.project}. ${row.fullTitle}${child ? " (" + child + ")" : ""}. ${row.stateLabel}. ${row.activityText}${elapsed ? " " + elapsed : ""}`;
+        const middle = [
+            textNode(row.activityText, {
+                size: 13,
+                color: row.state === "pending" ? C.review : row.state === "failed" || row.state === "interrupted" ? C.failure : C.text,
+                truncate: true,
+                noWrap: true,
+                dir: "auto",
+            }),
+        ];
+        if (child) {
+            middle.unshift();
+            middle.push(textNode(child, { size: 12, color: C.secondary, truncate: true, noWrap: true, dir: "auto" }));
+        }
+        const children = [
+            glyphNode(row.glyph, color, row.stateLabel, { size: 14 }),
+            textNode(row.project, { w: 104, size: 13, weight: "medium", color: C.text, truncate: true, dir: "auto" }),
+            ui.col({ grow: 1, gap: 0, shrink: true, minW: 0 }, middle),
+            textNode(elapsed, { w: 42, size: 12, color: C.secondary, tabular: true, textAlign: "right", label: elapsed ? `${row.stateLabel} ${elapsed}` : row.stateLabel }),
+            textNode("›", { w: 14, size: 14, color: C.secondary, textAlign: "right" }),
+        ];
+        return ui.row(
+            {
+                ...ROW,
+                key: row.key,
+                label,
+                onPress: view.Handler(() => actions.openRow(row.key)),
+            },
+            children
+        );
+    }
+
+    function renderOverview(view, model, actions) {
+        const compact = model.state.preferences.compact;
+        if (compact) {
+            return ui.frame(
+                {
+                    ...ROOT,
+                    h: 44,
+                    minH: 44,
+                    key: "perch-root",
+                    label: `Perch overview: ${model.header.running} running, ${model.header.review} needs review`,
+                    keys: ["Escape"],
+                    onKey: view.Handler(() => actions.back()),
+                    layout: !view.reducedMotion,
+                    enter: view.reducedMotion ? undefined : "fade",
+                },
+                [headerNode(view, model, actions, { compact: true })]
+            );
+        }
+        const rows = model.rows.map((row) => rowNode(view, row, actions));
+        const body = ui.col({ key: "rows", w: "full", grow: 1, gap: 0, scrollY: true, py: 2 }, rows);
+        return ui.frame(
+            {
+                ...ROOT,
+                key: "perch-root",
+                label: `Perch overview: ${model.header.running} running, ${model.header.review} needs review`,
+                keys: ["Escape"],
+                onKey: view.Handler(() => actions.back()),
+                layout: !view.reducedMotion,
+                enter: view.reducedMotion ? undefined : "fade",
+            },
+            [headerNode(view, model, actions, { compact: false }), body, footerNode(view, model, actions)]
+        );
+    }
+
+    function renderEmpty(view, model, actions) {
+        const empty = model.empty;
+        const conn = connectionInfo(model.state);
+        const children = [
+            textNode(conn.glyph, { size: 24, color: conn.color, label: empty.title }),
+            textNode(empty.title, { size: 14, weight: "medium", color: C.text, textAlign: "center" }),
+            textNode(empty.detail, { size: 12, color: C.secondary, textAlign: "center", wrap: true }),
+        ];
+        const buttons = [];
+        if (empty.kind === "empty") {
+            buttons.push(ui.spacer());
+            buttons.push(
+                buttonNode({
+                    key: "choose-sessions",
+                    text: "Choose sessions",
+                    variant: "outline",
+                    size: "normal",
+                    onPress: view.Handler(() => actions.openPicker()),
+                })
+            );
+        }
+        if (empty.canRetry) {
+            if (empty.kind !== "empty") buttons.push(ui.spacer());
+            buttons.push(
+                buttonNode({
+                    key: "retry",
+                    text: "Retry",
+                    variant: empty.kind === "empty" ? "ghost" : "outline",
+                    size: "normal",
+                    onPress: view.Handler(() => actions.retry()),
+                })
+            );
+        }
+        if (buttons.length) children.push(ui.row({ key: "empty-actions", w: "full", align: "center", gap: 8 }, buttons));
+        const body = ui.col({ w: "full", grow: 1, pad: 20, gap: 10, align: "center", justify: "center" }, children);
+        return ui.frame(
+            {
+                ...ROOT,
+                key: "perch-root",
+                label: empty.title,
+                keys: ["Escape"],
+                onKey: view.Handler(() => actions.back()),
+            },
+            [headerNode(view, model, actions, { compact: false }), body]
+        );
+    }
+
+    function renderRun(view, model, actions) {
+        const run = model.run;
+        const row = run.row;
+        if (!run || !row) return renderOverview(view, model, actions);
+        const color = stateColor(row.state);
+        const elapsed = row.elapsedMs !== undefined ? D.formatElapsed(row.elapsedMs) : "";
+        const headerChildren = [
+            backButton(view, actions, "Back to overview"),
+            glyphNode(row.glyph, color, row.stateLabel, { size: 16, w: 22 }),
+        ];
+        if (row.state === "running" || row.state === "retrying") {
+            headerChildren.push(ui.loader({ size: 14, label: "Unknown progress" }));
+        }
+        if (model.state.demo) {
+            headerChildren.push(textNode("SIMULATED", { size: 11, weight: "semibold", color: C.review, label: "Simulated data" }));
+        }
+        headerChildren.push(
+            ui.col({ grow: 1, gap: 0, shrink: true, minW: 0 }, [
+                textNode(row.activityText, { size: 14, weight: "medium", color: C.text, truncate: true, noWrap: true, dir: "auto" }),
+                textNode(row.fullTitle, { size: 12, color: C.secondary, truncate: true, noWrap: true, dir: "auto" }),
+            ])
+        );
+        if (elapsed) headerChildren.push(textNode(elapsed, { size: 12, color: C.secondary, tabular: true }));
+        const header = ui.row({ ...HEADER, key: "run-header", h: 52 }, headerChildren);
+
+        const bodyChildren = [];
+        bodyChildren.push(textNode(row.fullTitle, { size: 13, color: C.text, wrap: true, selectable: true, dir: "auto" }));
+        bodyChildren.push(textNode(`Model: ${row.modelLabel || "Unknown"}`, { size: 12, color: C.secondary, truncate: true }));
+        bodyChildren.push(textNode(row.stateLabel, { size: 12, color, weight: "medium" }));
+        if (row.state === "completed") {
+            bodyChildren.push(textNode(elapsed ? `Verified successful turn · ${elapsed}` : "Verified successful turn", { size: 12, color: C.success }));
+        } else if (row.state === "failed" || row.state === "interrupted") {
+            bodyChildren.push(textNode(elapsed ? `${row.stateLabel} · ${elapsed}` : row.stateLabel, { size: 12, color: C.failure }));
+        }
+        bodyChildren.push(ui.divider({ color: C.outline }));
+        const activities = run.activities || [];
+        if (activities.length === 0) {
+            bodyChildren.push(textNode("No tool activity yet.", { ...SMALL }));
+        } else {
+            for (const act of activities) {
+                const actColor = act.status === "success" ? C.success : act.status === "failed" ? C.failure : C.progress;
+                const actGlyph = act.status === "success" ? "✓" : act.status === "failed" ? "×" : "◌";
+                const dur = act.durationMs !== undefined ? D.formatElapsed(act.durationMs) : "";
+                bodyChildren.push(
+                    ui.row({ key: "act-" + act.callId, w: "full", align: "center", gap: 8, h: 24 }, [
+                        textNode(actGlyph, { w: 16, size: 12, color: actColor, label: act.status }),
+                        textNode(act.summary, { grow: 1, size: 13, color: C.text, truncate: true, noWrap: true, dir: "auto" }),
+                        textNode(dur, { size: 12, color: C.secondary, tabular: true }),
+                    ])
+                );
+            }
+        }
+        if (!model.canOpenLink) {
+            bodyChildren.push(textNode("OpenCode couldn't verify a direct session link here. Copy the session ID and select the session in OpenCode.", { size: 12, color: C.secondary, wrap: true }));
+        }
+        if (model.linkNotice) {
+            bodyChildren.push(textNode(D.safeText(model.linkNotice), { size: 12, color: C.review, wrap: true }));
+        }
+        const body = ui.col({ ...BODY, key: "run-body", scrollY: true }, bodyChildren);
+        const footerChildren = [
+            buttonNode({ key: "all-sessions", text: "All sessions", variant: "outline", size: "normal", onPress: view.Handler(() => actions.back()) }),
+            ui.spacer(),
+        ];
+        if (model.canOpenLink) {
+            footerChildren.push(
+                buttonNode({
+                    key: "open-run",
+                    text: "Open run ↗",
+                    variant: "outline",
+                    size: "normal",
+                    label: "Open run in OpenCode",
+                    onPress: view.Handler(() => actions.openInOpenCode(row.sessionId, row.directory)),
+                })
+            );
+        } else {
+            footerChildren.push(
+                buttonNode({
+                    key: "copy-id",
+                    text: "Copy session ID",
+                    variant: "outline",
+                    size: "normal",
+                    onPress: view.Handler(() => actions.copySessionId(row.sessionId)),
+                })
+            );
+        }
+        return ui.frame(
+            {
+                ...ROOT,
+                key: "perch-root",
+                label: `${row.stateLabel}: ${row.fullTitle}`,
+                keys: ["Escape"],
+                onKey: view.Handler(() => actions.back()),
+                layout: !view.reducedMotion,
+            },
+            [header, body, ui.row({ ...FOOTER, key: "run-footer" }, footerChildren)]
+        );
+    }
+
+    function fieldBlock(label, value, opts) {
+        if (!value) return null;
+        const style = opts && opts.mono
+            ? { size: 12, color: C.text, mono: true, wrap: true, selectable: true, dir: "ltr", lineHeight: 18 }
+            : { size: 13, color: C.text, wrap: true, selectable: true, dir: "auto" };
+        return ui.col({ w: "full", gap: 2 }, [
+            textNode(label, { size: 12, color: C.secondary }),
+            textNode(value, style),
+        ]);
+    }
+
+    function renderReview(view, model, actions) {
+        const review = model.review;
+        const item = review.item;
+        const ft = item.fullTarget || (review.kind === "permission" ? D.summarizePermission(item) : D.summarizeForm(item));
+        const color = C.review;
+        const headerChildren = [
+            backButton(view, actions, "Back"),
+            glyphNode(review.kind === "form" ? "?" : "!", color, review.kind === "form" ? "Answer needed" : "Permission needed", { size: 16, w: 22 }),
+            textNode(reviewTitle(review), { ...TITLE, grow: 1, truncate: true }),
+        ];
+        if (model.state.demo) {
+            headerChildren.push(textNode("SIMULATED", { size: 11, weight: "semibold", color: C.review, label: "Simulated data" }));
+        }
+        if (review.total > 1) {
+            headerChildren.push(textNode(`${review.index !== null && review.index !== undefined ? review.index + 1 : "–"} of ${review.total}`, { size: 12, color: C.secondary, tabular: true }));
+        }
+        if (review.status === "ready" && review.total > 1) {
+            headerChildren.push(
+                buttonNode({
+                    key: "next-review",
+                    text: "Next",
+                    variant: "ghost",
+                    size: "small",
+                    label: "Next pending request",
+                    onPress: view.Handler(() => actions.nextReview()),
+                })
+            );
+        }
+        const header = ui.row({ ...HEADER, key: "review-header", h: 44 }, headerChildren);
+        const bodyChildren = [];
+        bodyChildren.push(textNode(item.project || D.projectName(item.directory), { size: 12, color: C.secondary, truncate: true, dir: "auto" }));
+        bodyChildren.push(textNode(D.safeText(item.sessionTitle || item.sessionId), { size: 14, weight: "medium", color: C.text, wrap: true, selectable: true, dir: "auto" }));
+        if (item.childLabel) {
+            bodyChildren.push(textNode(`Child owner: ${D.safeText(item.fullChildLabel || item.childLabel)}`, { size: 12, color: C.review, wrap: true, dir: "auto" }));
+        }
+        bodyChildren.push(ui.divider({ color: C.outline }));
+
+        if (review.kind === "form") {
+            bodyChildren.push(fieldBlock("Question", ft.fullTitle || D.safeText(item.title)));
+            if (ft.fieldCount !== undefined) {
+                bodyChildren.push(textNode(ft.fieldCount === 1 ? "1 question" : `${ft.fieldCount} questions`, { size: 12, color: C.secondary }));
+            }
+            if (Array.isArray(ft.fullLabels)) {
+                for (const label of ft.fullLabels) {
+                    bodyChildren.push(textNode("• " + label, { size: 13, color: C.text, wrap: true, dir: "auto" }));
+                }
+            }
+            bodyChildren.push(textNode("Answer this in OpenCode. Perch never submits form answers.", { size: 12, color: C.secondary, wrap: true }));
+            if (!model.canOpenLink) {
+                bodyChildren.push(textNode("OpenCode couldn't verify a direct link. Copy the session ID and select this session in OpenCode.", { size: 12, color: C.secondary, wrap: true }));
+            }
+            if (model.linkNotice) bodyChildren.push(textNode(D.safeText(model.linkNotice), { size: 12, color: C.review, wrap: true }));
+            const footerChildren = [
+                buttonNode({ key: "all-sessions", text: "All sessions", variant: "outline", size: "normal", onPress: view.Handler(() => actions.back()) }),
+                ui.spacer(),
+            ];
+            if (model.canOpenLink) {
+                footerChildren.push(
+                    buttonNode({
+                        key: "answer-open",
+                        text: "Answer in OpenCode",
+                        variant: "outline",
+                        size: "normal",
+                        onPress: view.Handler(() => actions.openInOpenCode(item.sessionId, item.directory)),
+                    })
+                );
+            }
+            footerChildren.push(
+                buttonNode({
+                    key: "copy-session",
+                    text: "Copy session ID",
+                    variant: "outline",
+                    size: "normal",
+                    onPress: view.Handler(() => actions.copySessionId(item.sessionId)),
+                })
+            );
+            const body = ui.col({ ...BODY, key: "review-body", scrollY: true }, bodyChildren);
+            return ui.frame(
+                {
+                    ...ROOT,
+                    key: "perch-root",
+                    label: "Answer needed in OpenCode",
+                    keys: ["Escape"],
+                    onKey: view.Handler(() => actions.back()),
+                    layout: !view.reducedMotion,
+                },
+                [header, body, ui.row({ ...FOOTER, key: "review-footer" }, footerChildren)]
+            );
+        }
+
+        const target = ft.action ? D.safeText(ft.action) : "";
+        bodyChildren.push(fieldBlock("Tool", target));
+        if (ft.command) {
+            bodyChildren.push(
+                ui.col({ w: "full", gap: 2 }, [
+                    textNode("Target / command", { size: 12, color: C.secondary }),
+                    textNode(ft.command, {
+                        size: 12,
+                        color: C.text,
+                        mono: true,
+                        wrap: true,
+                        selectable: true,
+                        dir: "ltr",
+                        lineHeight: 18,
+                    }),
+                ])
+            );
+        } else {
+            bodyChildren.push(textNode("(no target listed)", { size: 12, color: C.secondary }));
+        }
+        if (ft.message) bodyChildren.push(fieldBlock("Message", ft.message));
+        if (ft.source) bodyChildren.push(fieldBlock("Source", ft.source));
+        if (ft.save) {
+            const saveBlock = fieldBlock("Scope patterns", ft.save, { mono: true });
+            if (saveBlock) bodyChildren.push(saveBlock);
+        }
+        if (ft.metadata) {
+            const metaBlock = fieldBlock("Metadata", ft.metadata, { mono: true });
+            if (metaBlock) bodyChildren.push(metaBlock);
+        }
+        if (model.linkNotice) bodyChildren.push(textNode(D.safeText(model.linkNotice), { size: 12, color: C.review, wrap: true }));
+
+        let footerNode;
+        let bodyNotice = null;
+        if (review.status === "checking") {
+            bodyNotice = "Checking status…";
+        } else if (review.status === "sending") {
+            bodyNotice = "Sending…";
+        } else if (review.status === "accepted") {
+            bodyNotice = review.decision === "reject" ? "Denied." : "Allowed once.";
+        } else if (review.status === "conflict" || review.status === "resolved") {
+            bodyNotice = "Resolved elsewhere in OpenCode.";
+        } else if (review.status === "changed") {
+            bodyNotice = "This request changed in OpenCode. Review it again before deciding.";
+        } else if (review.status === "stale") {
+            bodyNotice = "Connection state changed. Review this request again.";
+        } else if (review.status === "unavailable" || review.status === "refused") {
+            bodyNotice = "Couldn't send the decision. It was not retried; review the request again if it is still pending.";
+        } else if (review.status === "unknown") {
+            bodyNotice = "Delivery could not be confirmed. It was not retried automatically; check OpenCode and review again if still pending.";
+        }
+
+        if (bodyNotice) {
+            bodyChildren.push(
+                textNode(bodyNotice, {
+                    size: 12,
+                    color: review.status === "accepted" ? C.success : review.status === "conflict" || review.status === "resolved" ? C.secondary : C.review,
+                    wrap: true,
+                })
+            );
+        }
+        if (ft.ambiguous) {
+            bodyChildren.push(textNode("Scope is incomplete. Review this request in OpenCode before deciding.", { size: 12, color: C.review, wrap: true }));
+        }
+        if (review.status === "ready" && ft.ambiguous) {
+            footerNode = ui.row({ ...FOOTER, key: "review-footer" }, [
+                buttonNode({ key: "all-sessions", text: "All sessions", variant: "outline", size: "normal", onPress: view.Handler(() => actions.back()) }),
+                ui.spacer(),
+                buttonNode({ key: "copy-session", text: "Copy session ID", variant: "outline", size: "normal", onPress: view.Handler(() => actions.copySessionId(item.sessionId)) }),
+            ]);
+        } else if (review.status === "ready") {
+            if (!model.writable) {
+                bodyChildren.push(textNode(model.writeReason || "Decisions are disabled while offline or read-only.", { size: 12, color: C.review, wrap: true }));
+            }
+            footerNode = ui.row({ ...FOOTER, key: "review-footer" }, [
+                buttonNode({
+                    key: "deny",
+                    text: "Deny",
+                    variant: "outline",
+                    size: "normal",
+                    disabled: !model.writable,
+                    onPress: view.Handler(() => actions.deny()),
+                }),
+                ui.spacer(),
+                buttonNode({
+                    key: "allow-once",
+                    text: "Allow once",
+                    variant: "outline",
+                    size: "normal",
+                    disabled: !model.writable,
+                    onPress: view.Handler(() => actions.allow()),
+                }),
+            ]);
+        } else if (review.status === "checking" || review.status === "sending") {
+            footerNode = ui.row({ ...FOOTER, key: "review-footer" }, [
+                textNode(review.status === "checking" ? "Checking status…" : "Sending…", { size: 13, color: C.secondary }),
+            ]);
+        } else {
+            footerNode = ui.row({ ...FOOTER, key: "review-footer" }, [
+                buttonNode({ key: "all-sessions", text: "All sessions", variant: "outline", size: "normal", onPress: view.Handler(() => actions.back()) }),
+                ui.spacer(),
+                buttonNode({ key: "copy-session", text: "Copy session ID", variant: "outline", size: "normal", onPress: view.Handler(() => actions.copySessionId(item.sessionId)) }),
+            ]);
+        }
+        const body = ui.col({ ...BODY, key: "review-body", scrollY: true }, bodyChildren);
+        return ui.frame(
+            {
+                ...ROOT,
+                key: "perch-root",
+                label: reviewTitle(review),
+                keys: ["Escape"],
+                onKey: view.Handler(() => actions.back()),
+                layout: !view.reducedMotion,
+            },
+            [header, body, footerNode]
+        );
+    }
+
+    function renderPicker(view, model, actions) {
+        const state = model.state;
+        const picker = model.picker || state.ui.picker;
+        const headerChildren = [
+            backButton(view, actions, "Back to overview"),
+            textNode("Pin sessions", { ...TITLE, grow: 1 }),
+            ...(state.demo ? [textNode("SIMULATED", { size: 11, weight: "semibold", color: C.review, label: "Simulated data" })] : []),
+            textNode(`${state.pins.length}/${D.PIN_LIMIT} pinned`, { size: 12, color: state.pins.length >= D.PIN_LIMIT ? C.review : C.secondary, tabular: true }),
+        ];
+        const header = ui.row({ ...HEADER, key: "picker-header" }, headerChildren);
+        const searchProps = {
+            key: "picker-search",
+            editor: model.editor,
+            placeholder: "Search sessions",
+            icon: "search",
+            size: "small",
+            label: "Search sessions",
+            clearable: Boolean(model.editor && typeof model.editor.Text === "function" && model.editor.Text()),
+            onSubmit: view.Handler((event) => {
+                const text = event && event.text !== undefined ? event.text : model.editor && typeof model.editor.Text === "function" ? model.editor.Text() : "";
+                actions.searchSubmit(text);
+            }),
+        };
+        const search = ui.field(searchProps);
+        const bodyChildren = [];
+        const pins = Array.isArray(state.pins) ? state.pins : [];
+        if (pins.length > 0) {
+            bodyChildren.push(textNode("Pinned", { size: 12, color: C.secondary }));
+            for (const pin of pins) {
+                const key = D.sessionKey(pin.server || "local", pin.directory, pin.sessionId);
+                const rec = state.sessions && state.sessions[key];
+                const title = rec ? rec.title || rec.id : pin.sessionId;
+                bodyChildren.push(
+                    ui.row({ key: "pin-" + key, w: "full", align: "center", gap: 8, h: 34 }, [
+                        textNode(D.projectName(pin.directory), { size: 13, weight: "medium", color: C.text, w: 104, truncate: true, dir: "auto" }),
+                        textNode(D.safeText(title), { grow: 1, size: 13, color: C.secondary, truncate: true, noWrap: true, dir: "auto" }),
+                        buttonNode({ key: "unpin-" + key, text: "Unpin", variant: "ghost", size: "small", onPress: view.Handler(() => actions.togglePin(pin)) }),
+                    ])
+                );
+            }
+            bodyChildren.push(ui.divider({ color: C.outline }));
+        }
+        if (picker.loading && (!picker.items || picker.items.length === 0)) {
+            bodyChildren.push(ui.row({ w: "full", align: "center", gap: 8 }, [ui.loader({ size: 14, label: "Loading sessions" }), textNode("Loading sessions…", { ...SMALL })]));
+        }
+        if (picker.error) {
+            bodyChildren.push(textNode(D.safeText(picker.error), { size: 12, color: C.failure, wrap: true }));
+        }
+        const items = Array.isArray(picker.items) ? picker.items : [];
+        for (const item of items) {
+            const key = item.key || D.sessionKey("local", item.directory, item.sessionId);
+            const isPinned = pins.some((p) => p.directory === item.directory && p.sessionId === item.sessionId);
+            const atLimit = state.pins.length >= D.PIN_LIMIT && !isPinned;
+            bodyChildren.push(
+                ui.row({ key: "pick-" + key, w: "full", align: "center", gap: 8, h: 34 }, [
+                    textNode(D.projectName(item.directory), { size: 13, weight: "medium", color: C.text, w: 104, truncate: true, dir: "auto" }),
+                    ui.col({ grow: 1, gap: 0, shrink: true, minW: 0 }, [
+                        textNode(D.safeText(item.title || item.sessionId), { size: 13, color: C.text, truncate: true, noWrap: true, dir: "auto" }),
+                    ]),
+                    buttonNode({
+                        key: (isPinned ? "unpin-" : "pin-") + key,
+                        text: isPinned ? "Unpin" : "Pin",
+                        variant: "outline",
+                        size: "small",
+                        disabled: atLimit,
+                        onPress: view.Handler(() => actions.togglePin(item)),
+                    }),
+                ])
+            );
+        }
+        if (!picker.loading && picker.loaded && items.length === 0) {
+            bodyChildren.push(textNode(picker.query ? "No sessions match." : "No sessions found.", { ...SMALL }));
+        }
+        if (picker.nextCursor) {
+            bodyChildren.push(
+                ui.row({ w: "full", justify: "center", py: 4 }, [
+                    buttonNode({
+                        key: "load-more",
+                        text: "Load more",
+                        variant: "ghost",
+                        size: "small",
+                        disabled: picker.loading === true,
+                        onPress: view.Handler(() => actions.loadMore()),
+                    }),
+                ])
+            );
+        }
+        const body = ui.col({ ...BODY, key: "picker-body", scrollY: true, gap: 2 }, bodyChildren);
+        return ui.frame(
+            {
+                ...ROOT,
+                key: "perch-root",
+                label: "Choose sessions to pin",
+                keys: ["Escape"],
+                onKey: view.Handler(() => actions.back()),
+                layout: !view.reducedMotion,
+            },
+            [header, ui.box({ w: "full", px: 14, pb: 6 }, [search]), body]
+        );
+    }
+
+    function render(viewArg, model, actions, props) {
+        const state = model.state;
+        const level = state.ui.level;
+        if (level === "review" && model.review) return renderReview(viewArg, model, actions);
+        if (level === "picker") return renderPicker(viewArg, model, actions);
+        if (level === "run" && model.run) return renderRun(viewArg, model, actions);
+        if (model.empty) return renderEmpty(viewArg, model, actions);
+        return renderOverview(viewArg, model, actions);
+    }
+
+    return { render, colors: C };
+}
+
+module.exports = { createView };

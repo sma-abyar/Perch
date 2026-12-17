@@ -428,6 +428,28 @@ test("connection error states are distinct and recoverable", () => {
     assert.equal(D.selectEmptyState(s).kind, "empty");
 });
 
+test("pending reconcile replaces only the target location and keeps other locations", () => {
+    let s = liveState({
+        sessions: [session("s1", "C:\\A"), session("s2", "C:\\B")],
+        permissions: [permission("r1", "s1", "C:\\A"), permission("r2", "s2", "C:\\B")],
+        forms: [form("f1", "s1", "C:\\A", {})],
+    });
+    const oldA = D.selectPendingItems(s).filter((x) => x.directory === "C:\\A").map((x) => x.key);
+    s = D.reduce(s, {
+        type: "PENDING_RECONCILE",
+        generation: 1,
+        directory: "C:\\A",
+        permissions: [permission("r3", "s1", "C:\\A")],
+        forms: [],
+        now: NOW + 10,
+    });
+    const items = D.selectPendingItems(s);
+    assert.ok(!items.some((x) => oldA.includes(x.key)));
+    assert.ok(items.some((x) => x.requestId === "r3" && x.directory === "C:\\A"));
+    assert.ok(items.some((x) => x.requestId === "r2" && x.directory === "C:\\B"));
+    assert.equal(D.selectHeader(s).review, 2);
+});
+
 test("permission digest changes when any scope field changes", () => {
     const base = permission("r1", "s1", "C:\\A", ["cmd"], { save: ["cmd"], metadata: { a: 1 } });
     const d1 = D.permissionDigest(base);
