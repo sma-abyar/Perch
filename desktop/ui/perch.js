@@ -562,6 +562,74 @@ $('grip').onpointerdown = (e) => {
   if (!busy && e.button === 0) drag()
 }
 let startPoint = null
+// Keep the shell at icon width while WebView2 changes its native bounds.
+// Both layouts are measured in the same viewport before the browser paints.
+async function peek(open) {
+  busy = true
+  const small = compactSize(true)
+  const large = compactSize(false)
+  const effects = []
+  const tiles = Array.from(stack.children)
+  const positions = () => tiles.map(tile => tile.children[0].getBoundingClientRect().left)
+  const scroll = stack.scrollLeft
+  const pointed = horizontal() && open ? tiles.findIndex(tile => tile.matches(':hover')) : -1
+  const layout = (icons) => {
+    card.style.width = icons ? small.width + 'px' : ''
+    stack.classList.toggle('icons', icons)
+  }
+  try {
+    if (open) {
+      layout(true)
+      await resize(large)
+    }
+    if (!reduce.matches) {
+      layout(true)
+      const start = positions()
+      layout(false)
+      if (horizontal()) {
+        // Keep the pointed session in view when ten icons become two visible rows.
+        stack.scrollLeft = open && pointed >= 0
+          ? Math.max(0, pointed - 1) * 156
+          : scroll
+      }
+      const end = positions()
+      const duration = open ? 245 : 185
+      const animate = (el, frames, options = {}) => {
+        effects.push(el.animate(frames, {
+          duration,
+          direction: open ? 'normal' : 'reverse',
+          easing: open ? 'cubic-bezier(.2,.76,.24,1)' : 'cubic-bezier(.64,0,.8,.3)',
+          fill: 'both',
+          ...options,
+        }))
+      }
+      animate(card, [
+        { clipPath: clip(small.width, small.height, large.width, large.height) },
+        { clipPath: clip(large.width, large.height, large.width, large.height) },
+      ])
+      tiles.forEach((tile, i) => {
+        animate(tile.children[0], [
+          { transform: 'translateX(' + (start[i] - end[i]) + 'px)' },
+          { transform: 'none' },
+        ])
+        for (const label of [tile.children[1], tile.children[2]]) {
+          animate(label, [{ opacity: 0 }, { opacity: 0, offset: 0.42 }, { opacity: 1 }], {
+            easing: 'linear',
+          })
+        }
+      })
+      await Promise.all(effects.map(effect => effect.finished))
+    }
+    hovering = open
+    layout(!open)
+    effects.forEach(effect => effect.cancel())
+    if (!open) await resize(small)
+  } finally {
+    card.style.width = ''
+    stack.classList.toggle('icons', iconsOnly())
+    busy = false
+  }
+}
 function preview(on) {
   clearTimeout(hoverTimer)
   if (!mini || expanded) return
@@ -573,8 +641,7 @@ function preview(on) {
         return
       }
       if (hovering === on) return
-      hovering = on
-      await refresh()
+      await peek(on)
     },
     on ? 90 : 160,
   )

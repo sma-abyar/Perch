@@ -336,3 +336,45 @@ test('quota refresh without a session change restores the count when the last wi
   assert.equal(ids.usage.children.length, 0)
   assert.equal(ids.timer.textContent, '1 session')
 })
+
+test('hover keeps icons pinned through delayed resize and ignores brief exits on all edges', async () => {
+  for (let edge = 0; edge < 4; edge++) {
+    const { ids, context, layouts } = await boot([run('a'), run('b')], false,
+      [0, 1, 2, 3].map(i => i === edge))
+    await ids.stack.children[0].onclick()
+    await ids.mini.onclick()
+    const root = context.document.documentElement
+    const ring = ids.stack.children[0].children[0]
+    const before = layouts.length
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+    let release
+    context.delayResize = new Promise(resolve => { release = resolve })
+    vm.runInNewContext('const originalResize = resize; resize = async size => { await delayResize; return originalResize(size) }', context)
+    root.onpointerenter()
+    await wait(125)
+    assert.equal(ids.stack.icons, true)
+    assert.equal(ids.island.style.width, edge % 2 ? '36px' : '66px')
+    root.onpointerleave()
+    release()
+    await wait(35)
+    root.onpointerenter()
+    await wait(185)
+    assert.equal(layouts.length, before + 1)
+    assert.equal(ids.stack.icons, false)
+    assert.equal(ids.stack.children[0].children[0], ring)
+    let finish
+    ids.island.animate = () => ({
+      finished: new Promise(resolve => { finish = resolve }),
+      cancel() {},
+    })
+    root.onpointerleave()
+    await wait(195)
+    assert.equal(layouts.length, before + 1)
+    assert.equal(ids.stack.icons, false)
+    finish()
+    await wait(10)
+    assert.equal(layouts.length, before + 2)
+    assert.equal(ids.stack.icons, true)
+    assert.equal(ids.island.style.width, '')
+  }
+})
