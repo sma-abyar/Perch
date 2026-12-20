@@ -135,6 +135,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
 - `node scripts/validate.mjs` validates `plugin/plugin.toml` against the pinned contract 1.21 schema in `schemas/plugin.schema.json`.
 - `scripts/package.ps1` validates manifests, rejects forbidden files (`.cjs`, native binaries, Node runtime files, tests, credentials), builds `dist/perch-0.2.1.zip` and `dist/perch-0.2.1-monitor-only.zip`, and writes `.sha256` files.
 - CI (`.github/workflows/ci.yml`) runs tests, schema validation, synthetic measurement and packaging on Windows; it does not publish a release.
+- Releases (`.github/workflows/release.yml`) publish on a `v*` tag push (or manual dispatch with that tag, e.g. `git tag v0.4.2 && git push origin v0.4.2`; the tag must match `desktop/Cargo.toml`): `Perch-<app>-windows-x64.exe`, `perch-plugin-<plugin>.zip`, `perch-plugin-<plugin>-monitor-only.zip` and matching `.sha256` files. The standalone desktop app is Windows-only; on Linux the cross-platform plugin archives are the supported install.
 
 ## Uninstall
 
