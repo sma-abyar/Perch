@@ -280,3 +280,59 @@ test('a restart while expanded lands once on collapse and respects reduced motio
     assert.equal(ids.stack.children[0].children[0].className.includes('arriving'), !reduce)
   }
 })
+test('a delayed snapshot cannot bring a stopped session back', async () => {
+  const row = run('slow')
+  const { ids, context } = await boot([row], true)
+  const pending = []
+  context.snapshot = () => new Promise(resolve => pending.push(resolve))
+  const first = context.tick()
+  const second = context.tick()
+  pending[1]({ rows: [{...row, state:'stopped'}], go:[] })
+  await second
+  pending[0]({ rows: [row], go:[] })
+  await first
+  assert.equal(ids.stack.children[0].dataset.session, 'idle')
+})
+test('failed activity does not retain the running glyph', async () => {
+  const row = {...run('failed', 'failed'), at: Date.now(), activities:[{start: Date.now()-900, end:0, title:'Run command'}]}
+  const { ids } = await boot([row], true)
+  await ids.stack.children[0].onclick()
+  await ids.rows.children[0].onclick()
+  assert.equal(ids.rows.children[0].children[0].children[0].d, 'M5 5l10 10M5 15 15 5')
+})
+
+test('repeated stops, restarts and mode changes keep the live strip in sync on all edges', async () => {
+  for (let edge = 0; edge < 4; edge++) {
+    const rows = Array.from({length: 12}, (_, i) => run(String(i)))
+    const { ids, context, layouts } = await boot(rows, false, [0,1,2,3].map(i => i === edge))
+    for (let i = 0; i < 60; i++) {
+      const row = rows.shift()
+      row.state = ['review', 'running', 'stopped', 'failed', 'quiet'][(i + edge) % 5]
+      rows.push(row)
+      await context.tick()
+      if (i % 6 === 0) {
+        await ids.stack.children[0].onclick()
+        await (i % 12 ? ids.collapse : ids.mini).onclick()
+      }
+      const live = rows.filter(r => ['running','review'].includes(r.state))
+      assert.deepEqual(ids.stack.children.map(el => el.dataset.session), live.map(r => r.id))
+      const { width, height } = layouts.at(-1)
+      assert.ok(width <= 348 && height <= 244)
+      if (edge % 2 === 0) assert.equal(height, 34)
+    }
+  }
+})
+
+test('quota refresh without a session change restores the count when the last window expires', async () => {
+  const go = []
+  const { ids, context } = await boot([run('q')], true, undefined, go)
+  await ids.stack.children[0].onclick()
+  go.push({minutes:10080, observed:Date.now(), reset:Date.now()/1000+60, left:0})
+  await context.tick()
+  assert.equal(ids.timer.textContent, '')
+  assert.match(ids.usage.children[0].title, /7d · 0%/)
+  go[0].reset = 1
+  await context.tick()
+  assert.equal(ids.usage.children.length, 0)
+  assert.equal(ids.timer.textContent, '1 session')
+})

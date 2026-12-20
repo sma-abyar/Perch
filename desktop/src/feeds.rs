@@ -409,14 +409,18 @@ impl Log {
         if at == 0 {
             return;
         }
-        if state == "running" && (prompt || (r.state != "running" && r.state != "review")) {
+        let new_task = typ == "event_msg" && p["type"] == "task_started";
+        if state == "running"
+            && (prompt || new_task || (r.state != "running" && r.state != "review"))
+        {
             r.activities.clear();
             r.start = at
         }
-        if state == "stopped" {
+        if matches!(state, "stopped" | "failed" | "limited" | "done") {
             r.questions.clear();
         }
-        if state == "limited" {
+        // Codex can report the same limit in both error and task_complete.
+        if state == "limited" && !(r.state == "limited" && p["type"] == "task_complete") {
             r.limited.push(at);
             if r.limited.len() > 20 {
                 r.limited.remove(0);
@@ -992,6 +996,37 @@ mod tests {
         assert!(opencode_stopped(&json!("interrupted"), 100, 200));
         assert!(!opencode_stopped(&json!("interrupted"), 300, 200));
         assert!(!opencode_stopped(&json!("succeeded"), 100, 200));
+    }
+    #[test]
+    fn codex_new_turn_resets_unfinished_run() {
+        let mut log = Log::default();
+        for (id, ts) in [("a", "2026-01-01T01:00:00Z"), ("b", "2026-01-01T01:00:10Z")] {
+            log.record(&json!({"type":"event_msg","timestamp":ts,"payload":{"type":"task_started","turn_id":id}}));
+            if id == "a" {
+                log.record(&json!({"type":"response_item","timestamp":ts,"payload":{"type":"function_call","name":"exec","call_id":"1"}}));
+            }
+        }
+        assert_eq!(log.row.start, log.row.at);
+        assert!(log.row.activities.is_empty());
+    }
+    #[test]
+    fn limited_error_dismisses_question_and_counts_once() {
+        let mut log = Log::default();
+        for p in [
+            json!({"type":"task_started"}),
+            json!({"type":"request_user_input","call_id":"q","questions":[{"question":"Which?"}]}),
+            json!({"type":"error","codex_error_info":"usage_limit_exceeded"}),
+            json!({"type":"task_complete","error":{"codex_error_info":"usage_limit_exceeded"}}),
+        ] {
+            log.record(&json!({"timestamp":"2026-01-01T01:00:00Z","type":"event_msg","payload":p}));
+            if p["type"] == "request_user_input" {
+                assert_eq!(log.row.questions.len(), 1);
+            }
+            if p["type"] == "error" {
+                assert!(log.row.questions.is_empty());
+            }
+        }
+        assert_eq!(log.row.limited.len(), 1);
     }
     #[test]
     fn history_keeps_five_durations_and_omits_call_details() {

@@ -619,10 +619,14 @@ window.resetPosition = async () => {
   await resize({ width, height }, 'reset')
   if (!expanded) await resize(drawStack())
 }
+// A slow IPC response must never overwrite a more recent snapshot.
+let requested = 0, applied = 0
 async function poll() {
   if (busy) return
+  const request = ++requested
   const { rows: next, go: usage } = await invoke('snapshot')
-  if (busy) return
+  if (busy || request <= applied) return
+  applied = request
   go = usage
   if (JSON.stringify(rows) !== JSON.stringify(next)) {
     trackArrivals(next)
