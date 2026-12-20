@@ -81,6 +81,48 @@ fn snapshot(h: tauri::State<Hub>, usage: tauri::State<GoUsage>) -> Snapshot {
         go: usage.lock().unwrap().clone(),
     }
 }
+fn codex_review_link(rows: &[Row], session: &str) -> Option<String> {
+    let id = session.strip_prefix("codex:")?;
+    if id.len() != 36
+        || !id.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+    {
+        return None;
+    }
+    rows.iter()
+        .any(|r| r.id == session && r.agent == "Codex Desktop" && r.state == "review")
+        .then(|| format!("codex://threads/{id}"))
+}
+
+#[tauri::command]
+fn show_codex(h: tauri::State<Hub>, session: String) -> Result<(), String> {
+    use windows::{
+        core::{HSTRING, PCWSTR},
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+    };
+    let link = codex_review_link(&h.lock().unwrap()[0], &session).ok_or("Review unavailable")?;
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            windows::core::w!("open"),
+            &HSTRING::from(link),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize > 32 {
+        Ok(())
+    } else {
+        Err("Codex unavailable".into())
+    }
+}
+
 #[tauri::command]
 async fn reply_choice(
     h: tauri::State<'_, Hub>,
@@ -123,6 +165,7 @@ fn main() {
             snapshot,
             reply_choice,
             chat::show_opencode,
+            show_codex,
             dock::layout,
             dock::drag
         ])
@@ -209,4 +252,27 @@ fn local_sources() {
     assert!(rows
         .iter()
         .any(|r| r.agent == "Codex Desktop" && r.state == "running"));
+}
+
+#[test]
+fn codex_links_only_target_the_pending_desktop_thread() {
+    let id = "codex:01234567-89ab-cdef-0123-456789abcdef";
+    let mut row = Row {
+        id: id.into(),
+        agent: "Codex Desktop".into(),
+        state: "review".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        codex_review_link(std::slice::from_ref(&row), id).unwrap(),
+        "codex://threads/01234567-89ab-cdef-0123-456789abcdef"
+    );
+    row.state = "stopped".into();
+    assert_eq!(codex_review_link(std::slice::from_ref(&row), id), None);
+    row.state = "review".into();
+    row.agent = "Codex".into();
+    assert_eq!(codex_review_link(std::slice::from_ref(&row), id), None);
+    row.agent = "Codex Desktop".into();
+    row.id = "codex:../../settings".into();
+    assert_eq!(codex_review_link(std::slice::from_ref(&row), &row.id), None);
 }

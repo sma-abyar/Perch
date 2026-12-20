@@ -598,3 +598,22 @@ button.choice[aria-pressed="true"]::before {
 .row.limited svg {
   color: #ffc477;
 }
+
+#reply.handoff .launch {
+  width: 100%;
+  justify-content: center;
+  color: #bcd4ff;
+  background: #81aaff12;
+  border-color: #81aaff40;
+}
+#reply.handoff .launch:hover { background: #81aaff25; }
+#rows:has(+ .handoff) .choice {
+  border: 0;
+  padding: 0;
+  color: #bdbec5;
+}
+#rows:has(+ .handoff) .choice::before {
+  content: '•';
+  color: #87aff6;
+  margin-inline-end: 7px;
+}

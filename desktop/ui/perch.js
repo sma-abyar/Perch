@@ -282,7 +282,9 @@ const replies = new Map()
 function drawReply(sel, box) {
   const bar = $('reply')
   const openCode = sel?.agent === 'OpenCode' && sel.state === 'review'
-  bar.hidden = !openCode
+  const codex = sel?.agent === 'Codex Desktop' && sel.state === 'review'
+  bar.hidden = !openCode && !codex
+  bar.classList.toggle('handoff', codex)
   bar.replaceChildren()
   const single = openCode && sel.questions?.length === 1 && sel.questions[0].form
   const rtl = /^[^\p{L}]*[\u0600-\u06ff]/u.test(question(sel) || '')
@@ -307,7 +309,7 @@ function drawReply(sel, box) {
     if (state.status === 'error') send.disabled = true
   }
   if (question(sel)) {
-    if (!openCode) box.append(node('div', 'Answer in ' + sel.agent, 'reply-note'))
+    if (!openCode && !codex) box.append(node('div', 'Answer in ' + sel.agent, 'reply-note'))
     for (const q of sel.questions) {
       const prompt = node('div', q.text, 'prompt')
       prompt.dir = 'auto'
@@ -334,6 +336,27 @@ function drawReply(sel, box) {
         box.append(item)
       }
     }
+  }
+  if (codex) {
+    const label = question(sel)
+      ? rtl ? 'پاسخ در Codex' : 'Answer in Codex'
+      : 'Review in Codex'
+    const jump = node('button', label + ' ↗', 'launch')
+    jump.dir = rtl ? 'rtl' : 'ltr'
+    jump.title = 'Open this thread in Codex Desktop'
+    jump.onclick = async () => {
+      if (jump.disabled || current()?.id !== sel.id) return
+      jump.disabled = true
+      try {
+        await invoke('show_codex', { session: sel.id })
+        if (expanded && current()?.id === sel.id) await toggle(true)
+      } catch {
+        jump.disabled = false
+        jump.textContent = rtl ? 'باز نشد، تلاش دوباره ↗' : 'Could not open · Retry ↗'
+      }
+    }
+    bar.append(jump)
+    return
   }
   if (!openCode) return
   const launch = node('button', rtl ? 'رفتن به OpenCode ↗' : 'OpenCode ↗', 'launch')

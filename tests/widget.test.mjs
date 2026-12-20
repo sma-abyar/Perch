@@ -80,7 +80,7 @@ async function boot(rows, reduce = false, edges = [false, true, false, false], g
         core: {
           invoke: async (name, size) => {
             if (name === 'snapshot') return context.snapshot ? context.snapshot() : structuredClone({ rows, go })
-            if (name === 'reply_choice' || name === 'show_opencode') return context.action(name, size)
+            if (name === 'reply_choice' || name === 'show_opencode' || name === 'show_codex') return context.action(name, size)
             layouts.push(size)
             context.innerWidth = size.width
             context.innerHeight = size.height
@@ -177,9 +177,10 @@ test('pending questions open directly from a compact logo, clear after reply and
     q.questions[0].text,
   )
   await ids.stack.children[0].onclick()
-  assert.equal(ids.rows.children[1].textContent, 'کدام پروژه؟')
-  assert.equal(ids.rows.children[1].dir, 'auto')
-  assert.equal(ids.rows.children[2].textContent, '<b>A</b>')
+  assert.equal(ids.rows.children[0].textContent, 'کدام پروژه؟')
+  assert.equal(ids.rows.children[0].dir, 'auto')
+  assert.equal(ids.rows.children[1].textContent, '<b>A</b>')
+  assert.match(ids.reply.children[0].textContent, /پاسخ در Codex/)
   q.questions = []
   q.state = 'running'
   await context.tick()
@@ -463,4 +464,32 @@ test('complex forms and permission requests switch to OpenCode without submittin
     assert.deepEqual(calls,['show_opencode'])
     assert.equal(ids.full.hidden,true)
   }
+})
+
+test('Codex questions and approvals open only their own thread without sending answers', async () => {
+  for (const questions of [[], [{text:'تست تأیید',options:['Approve once','Deny']}]]) {
+    const row = {...run('codex:thread','review'),questions}
+    const {ids,context} = await boot([row],true)
+    const calls = []
+    context.action = (name,body) => calls.push([name,body.session])
+    await ids.stack.children[0].onclick()
+    if (!questions.length) await ids.rows.children[0].onclick()
+    assert.equal(ids.reply.hidden,false)
+    assert.equal(ids.reply.children.length,1)
+    const button = ids.reply.children[0]
+    assert.match(button.textContent,questions.length ? /پاسخ در Codex/ : /Review in Codex/)
+    await Promise.all([button.onclick(),button.onclick()])
+    assert.deepEqual(calls,[['show_codex',row.id]])
+    assert.equal(ids.full.hidden,true)
+  }
+})
+test('missing Codex protocol leaves the question visible for retry', async () => {
+  const row = {...run('codex:thread','review'),questions:[{text:'Continue?'}]}
+  const {ids,context} = await boot([row],true)
+  context.action = async () => { throw Error('unavailable') }
+  await ids.stack.children[0].onclick()
+  await ids.reply.children[0].onclick()
+  assert.equal(ids.full.hidden,false)
+  assert.match(ids.reply.children[0].textContent,/Retry/)
+  assert.equal(ids.reply.children[0].disabled,false)
 })

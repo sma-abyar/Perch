@@ -1,6 +1,6 @@
 # Perch
 
-## Standalone Windows widget · 0.4.0
+## Standalone Windows widget · 0.4.1
 
 Run **dist/Perch.exe** or [build it from source](desktop/README.md). Click the slim strip at the top of the screen to see agent sessions. Use **Collapse** for compact rows or **Icons** for status rings alone. Drag a logo to dock. Use the tray menu to reset, hide or quit.
 
