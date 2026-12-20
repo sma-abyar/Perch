@@ -31,6 +31,7 @@ unsafe extern "system" fn collect(hwnd: HWND, param: LPARAM) -> BOOL {
             if ok {
                 let p = String::from_utf16_lossy(&path[..n as usize]).to_ascii_lowercase();
                 let app = match p.rsplit('\\').next().unwrap_or("") {
+                    "opencode-desktop.exe" => "OpenCode",
                     "chatgpt.exe" => "ChatGPT Desktop",
                     "chrome.exe" | "msedge.exe" | "firefox.exe" | "brave.exe" => "ChatGPT Web",
                     _ => return BOOL(1),
@@ -40,6 +41,27 @@ unsafe extern "system" fn collect(hwnd: HWND, param: LPARAM) -> BOOL {
         }
     }
     BOOL(1)
+}
+
+#[tauri::command]
+pub fn show_opencode() -> Result<(), String> {
+    unsafe {
+        let mut handles: Vec<(HWND, &'static str)> = vec![];
+        EnumWindows(Some(collect), LPARAM(&mut handles as *mut _ as isize))
+            .map_err(|_| "Window unavailable")?;
+        for (hwnd, app) in handles {
+            if app != "OpenCode" || GetWindowTextLengthW(hwnd) == 0 {
+                continue;
+            }
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            if SetForegroundWindow(hwnd).as_bool() || GetForegroundWindow() == hwnd {
+                return Ok(());
+            }
+        }
+    }
+    Err("OpenCode window unavailable".into())
 }
 
 unsafe fn inspect(
@@ -152,6 +174,9 @@ pub fn watch(mut publish: impl FnMut(Vec<Row>) -> bool) {
             let _ = EnumWindows(Some(collect), LPARAM(&mut handles as *mut _ as isize));
             let mut rows = vec![];
             for (h, app) in handles {
+                if app == "OpenCode" {
+                    continue;
+                }
                 let mut id = format!("chat-{:p}", h.0);
                 let mut title = String::new();
                 let status = inspect(&u, h, app, &mut id, &mut title)

@@ -278,6 +278,93 @@ function drawStack() {
   old.forEach((el) => el.remove())
   return compactSize()
 }
+const replies = new Map()
+function drawReply(sel, box) {
+  const bar = $('reply')
+  const openCode = sel?.agent === 'OpenCode' && sel.state === 'review'
+  bar.hidden = !openCode
+  bar.replaceChildren()
+  const single = openCode && sel.questions?.length === 1 && sel.questions[0].form
+  const rtl = /^[^\p{L}]*[\u0600-\u06ff]/u.test(question(sel) || '')
+  const key = single && JSON.stringify([sel.id, sel.questions[0]])
+  for (const id of replies.keys()) {
+    if (!rows.some(r => r.questions?.some(q => q.form && JSON.stringify([r.id, q]) === id)))
+      replies.delete(id)
+  }
+  const state = replies.get(key) || { index: -1, status: '' }
+  const lock = () => state.status === 'sending' || state.status === 'sent'
+  const choices = []
+  const send = node('button', '', 'send')
+  const sync = () => {
+    choices.forEach((item, index) => {
+      item.setAttribute('aria-pressed', String(index === state.index))
+      item.disabled = lock()
+    })
+    send.disabled = lock() || state.index < 0
+    send.textContent = rtl
+      ? ({sending: 'در حال ارسال…', sent: 'ارسال شد ✓', error: 'در OpenCode بررسی کن'}[state.status] || 'ارسال پاسخ')
+      : ({sending: 'Sending…', sent: 'Sent ✓', error: 'Check OpenCode'}[state.status] || 'Send answer')
+    if (state.status === 'error') send.disabled = true
+  }
+  if (question(sel)) {
+    if (!openCode) box.append(node('div', 'Answer in ' + sel.agent, 'reply-note'))
+    for (const q of sel.questions) {
+      const prompt = node('div', q.text, 'prompt')
+      prompt.dir = 'auto'
+      box.append(prompt)
+      if (q.description && q.description !== q.text) {
+        const detail = node('div', q.description, 'hint')
+        detail.dir = 'auto'
+        box.append(detail)
+      }
+      for (const [index, option] of (q.options || []).entries()) {
+        const item = node(single ? 'button' : 'div', option, 'choice')
+        item.dir = 'auto'
+        if (q.hints?.[index]) item.title = q.hints[index]
+        if (single) {
+          choices.push(item)
+          item.onclick = () => {
+            if (lock()) return
+            state.index = index
+            state.status = ''
+            replies.set(key, state)
+            sync()
+          }
+        }
+        box.append(item)
+      }
+    }
+  }
+  if (!openCode) return
+  const launch = node('button', rtl ? 'رفتن به OpenCode ↗' : 'OpenCode ↗', 'launch')
+  launch.dir = send.dir = rtl ? 'rtl' : 'ltr'
+  launch.title = 'Bring the OpenCode window to the front'
+  launch.onclick = async () => {
+    try {
+      await invoke('show_opencode')
+      if (expanded && current()?.id === sel.id) await toggle(true)
+    } catch {
+      launch.textContent = 'Window unavailable'
+    }
+  }
+  bar.append(launch)
+  if (!single) return
+  sync()
+  send.onclick = async () => {
+    if (send.disabled || lock() || current()?.id !== sel.id) return
+    state.status = 'sending'
+    sync()
+    try {
+      await invoke('reply_choice', { session: sel.id, form: single, index: state.index })
+      state.status = 'sent'
+    } catch {
+      state.status = 'error'
+    }
+    sync()
+    if (expanded && current()?.id === sel.id && !busy) await refresh()
+  }
+  bar.append(send)
+}
 function draw() {
   if (!expanded) return drawStack()
   const list = visible(),
@@ -329,19 +416,8 @@ function draw() {
   box.dataset.view = selected
   const focus = document.activeElement?.dataset.session
   box.replaceChildren()
-  if (question(sel)) {
-    box.append(node('div', 'Answer in ' + sel.agent, 'reply-note'))
-    for (const q of sel.questions) {
-      const prompt = node('div', q.text, 'prompt')
-      prompt.dir = 'auto'
-      box.append(prompt)
-      for (const option of q.options || []) {
-        const item = node('div', option, 'choice')
-        item.dir = 'auto'
-        box.append(item)
-      }
-    }
-  } else if (sel) {
+  drawReply(sel, box)
+  if (sel && !question(sel)) {
     const blocked = (sel.limited || []).filter(
       (at) => at > Date.now() - 86400000,
     )
@@ -420,7 +496,19 @@ function draw() {
     sel ? 'All sessions' : activeOnly ? 'Show all' : 'Active only',
   )
   $('quiet').replaceChildren(icon('hide'), 'Hide')
-  return { width: 348, height: (plan.length ? 129 : 117) + (question(sel) ? 155 : 31 * Math.min(box.children.length, 5)) }
+  let content = 31 * Math.min(box.children.length, 5)
+  if (question(sel)) {
+    // During opening the panel is still hidden. Measure at its final width
+    // in this frame, before the native window starts expanding.
+    const hidden = full.hidden
+    full.hidden = false
+    content = Math.min(155, Math.ceil(box.getBoundingClientRect().height || 155))
+    full.hidden = hidden
+  }
+  return {
+    width: 348,
+    height: (plan.length ? 129 : 117) + content + ($('reply').hidden ? 0 : 36),
+  }
 }
 // The text stays at its final size while the shell unfolds from the pinned edge.
 function clip(fromWidth, fromHeight, toWidth, toHeight) {

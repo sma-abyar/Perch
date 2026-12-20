@@ -1,0 +1,48 @@
+# Perch for Windows
+
+The standalone widget runs independently of OpenCode. It needs Windows 10/11 and the WebView2 runtime. Only one instance runs at a time. Launch the executable again to show a hidden widget.
+
+## Use
+
+- Click any compact row to expand. **Collapse** shows one row per active session. **Icons** shows only the logos. Blue rings indicate work in progress and amber rings indicate review. At the top and bottom the strip runs horizontally. At the sides it stacks vertically. Scroll to reach additional sessions. Hover over icon mode to preview labels and move away to restore the icons. Perch remembers the last compact choice.
+- Click the timer or label to expand. Five rows fit at once. Scroll for more, select a row for details and use Escape to go back.
+- Drag the icon at the left. Release within 32 logical pixels of a monitor work area edge to attach. The strip opens inward and respects the taskbar. Windows reduced motion disables the spring.
+- Choose **Active only** to filter out earlier sessions. **Hide** keeps monitoring in the tray. Left-click the tray icon to toggle visibility or right-click for **Reset position** and **Quit Perch**.
+- A question mark on an amber ring identifies a pending structured question. Click its compact row to read the question and available options. In the expanded overview select the Question row. For a single OpenCode string field with predefined choices, select an option and click Send answer. Selection alone sends nothing. Perch rechecks the pending form before submitting the option value through the local CLI. The OpenCode button brings its existing window forward without switching sessions. Use the original app for custom text, complex forms and other agents.
+- Perch recognizes Codex request_user_input and request_user_input_async calls, Claude Code AskUserQuestion and OpenCode forms. Free-form chat messages and inaccessible ChatGPT windows are not interpreted as requests. Pending text and choices appear on the always-on-top widget. They are not written to disk by Perch.
+- For approvals, pause or stop, use the source app. The separate legacy OpenCode plugin still offers single-use permission decisions.
+
+## Usage and limits
+
+The header shows one ring per service. The upper arc shows the percentage of the five-hour allowance remaining, the lower arc shows the weekly percentage remaining. One available window fills the whole ring. Codex readings come from recent local sessions. OpenCode Go readings come from the default signed-in workspace through the CLI’s /api/experimental/usage/limits endpoint once per minute, even with no recent chat. A failed refresh keeps readings for at most five minutes. Hover over a ring for the reset and observation times. Expired readings are hidden. Unsupported sources have no estimated quota. A reported quota failure is marked **Limit reached**, and the session detail includes recent blocked attempts when available in the log tail. No message is automatically retried.
+
+## What the widget can see
+
+| Source | Data and limits |
+| --- | --- |
+| Codex Desktop, including Codex in ChatGPT Desktop, and Codex CLI | Local rollout events in `$CODEX_HOME/sessions` or `~/.codex/sessions`. The originator field identifies Desktop. Internal reviews and subagents are excluded. Separate user threads can share a project. Cloud-only threads without local logs are unavailable. |
+| Claude Code | Desktop VM transcripts linked from local-agent-mode-sessions under Claude-3p or Claude app data, plus top-level JSONL transcripts under `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`. Perch reads transcript interruption markers and matches Desktop stop events in the local logs/main.log to the corresponding session. Late retries cannot reactivate a stopped session. Disabled logging or unfamiliar schemas can hide activity. |
+| OpenCode Desktop | The stable Windows CLI reads pages of 50 local sessions until it reaches older activity, checks busy sessions for pending permissions and forms, and excludes archived and child rows. Requires a working local service. |
+| ChatGPT Desktop and Web | Windows UI Automation checks for visible generation and send buttons. Chrome, Edge, Firefox and Brave must expose a document URL on chatgpt.com or chat.openai.com. Only the selected tab in each accessible window is inspected. ChatGPT web conversations with an observed conversation ID remain in memory for two hours after leaving the tab, marked Recent. Background tabs, translated labels, hidden controls or browser accessibility restrictions can prevent detection. Open means presence only. Generation time starts when Perch sees an enabled stop button. When it disappears or becomes disabled, the chat returns to Ready or Open. The controls do not distinguish cancellation from completion. |
+
+Local log monitoring reads a bounded tail and then new lines. It tracks recently modified logs and also notices file growth while Windows holds the modification time constant. Earlier sessions age out after two hours. After 15 minutes without a new event an apparently running log is shown as idle. When a start event is outside the tail the timer can start at first observed activity. Times for tool calls measure the interval between logged call and output events. Only session details with explicit step statuses show a segmented bar. Green means completed, blue means in progress and grey means pending. Sources include Codex update_plan events, Claude Code TodoWrite lists and inline OpenCode todos when available. A run without steps has no progress bar.
+
+Logs contain private data. Perch parses records in memory, shows available chat titles, project basenames and status metadata, and keeps up to five generic tool labels and timings per tracked log. It does not display raw transcripts, commands or tool results. No remote endpoint, extension or account setup is required. Compact mode is saved in WebView2 local storage. The position is stored in `%LOCALAPPDATA%\app.perch.island\dock.json`. Quit and remove the portable executable and this file to uninstall.
+
+## Build from the repository root
+
+Use a recent stable Rust MSVC toolchain and Visual Studio C++ build tools.
+
+```powershell
+cargo test --manifest-path desktop/Cargo.toml --locked
+cargo build --manifest-path desktop/Cargo.toml --release --locked
+New-Item -ItemType Directory -Force dist
+Copy-Item desktop/target/release/perch.exe dist/Perch.exe
+```
+
+For a live read-only smoke test, run `cargo test --manifest-path desktop/Cargo.toml --locked -- --ignored --skip replay_async_question --nocapture` with ChatGPT Desktop and an active local Codex Desktop turn. The tests print only source names, states and a session count.
+
+
+## Assets
+
+The pigeon app icon is drawn in `ui/brands/perch.svg`. The bundled Inter and Vazirmatn font subsets have their licenses in `ui/fonts`. The Codex glyph uses a transparent background. The four bundled brand marks come from [Lobe Icons](https://github.com/lobehub/lobe-icons), package @lobehub/icons-static-svg 1.107.0. See [license](LICENSE-icons.txt).

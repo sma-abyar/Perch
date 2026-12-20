@@ -81,6 +81,23 @@ fn snapshot(h: tauri::State<Hub>, usage: tauri::State<GoUsage>) -> Snapshot {
         go: usage.lock().unwrap().clone(),
     }
 }
+#[tauri::command]
+async fn reply_choice(
+    h: tauri::State<'_, Hub>,
+    session: String,
+    form: String,
+    index: usize,
+) -> Result<(), String> {
+    let source = h.lock().unwrap()[1]
+        .iter()
+        .find(|r| r.id == session && r.state == "review")
+        .and_then(|r| r.questions.iter().find(|q| q.form.as_ref() == Some(&form)))
+        .and_then(|q| q.source.clone())
+        .ok_or("Question expired")?;
+    tauri::async_runtime::spawn_blocking(move || feeds::submit_choice(&session, &source, index))
+        .await
+        .map_err(|_| "Reply failed")?
+}
 fn toggle(a: &tauri::AppHandle) {
     if let Some(w) = a.get_webview_window("main") {
         if w.is_visible().unwrap_or(false) {
@@ -104,6 +121,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             hide,
             snapshot,
+            reply_choice,
+            chat::show_opencode,
             dock::layout,
             dock::drag
         ])

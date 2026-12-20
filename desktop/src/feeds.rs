@@ -689,6 +689,48 @@ fn opencode_stopped(outcome: &Value, start: i64, end: i64) -> bool {
             Some("interrupted" | "cancelled" | "canceled")
         )
 }
+pub(crate) fn submit_choice(session: &str, form: &Value, index: usize) -> Result<(), String> {
+    let payload = crate::questions::answer(form, index).ok_or("Unsupported option")?;
+    let id = form["id"].as_str().ok_or("Missing form")?;
+    let exe = opencode_cli();
+    let route = format!("/api/session/{session}/form");
+    let live = api(&exe, &route).ok_or("Cannot verify form")?;
+    if form["sessionID"] != session
+        || !live["data"]
+            .as_array()
+            .is_some_and(|items| items.contains(form))
+    {
+        return Err("Form changed".into());
+    }
+    // A successful form reply returns HTTP 204 with no JSON body.
+    let mut child = Command::new(exe)
+        .args([
+            "api",
+            "POST",
+            &format!("{route}/{id}/reply"),
+            "--data",
+            &payload.to_string(),
+        ])
+        .creation_flags(0x08000000)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "OpenCode unavailable")?;
+    for _ in 0..160 {
+        if let Ok(Some(status)) = child.try_wait() {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err("Reply failed".into())
+            };
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Err("Check reply in OpenCode".into())
+}
+
 fn opencode_cli() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
         .join("Programs/ai.opencode.desktop/opencode-cli.exe")

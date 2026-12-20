@@ -421,3 +421,46 @@ test('quota updates reuse the arc, empty meters leave no dot and a full meter fi
   assert.equal(fill.style.strokeDashoffset, '0')
   assert.equal(meter.children[1].children[0].textContent, '100%')
 })
+
+test('OpenCode choices wait for explicit send and stay selected across polls', async () => {
+  const row = {...run('ses_1','review'), agent:'OpenCode',
+    questions:[{text:'تست', options:['بله','نه'], form:'frm_1'}]}
+  const { ids, context } = await boot([row],true)
+  const calls = []
+  context.action = (name, body) => calls.push([name,body])
+  await ids.stack.children[0].onclick()
+  assert.equal(ids.reply.children[1].disabled, true)
+  ids.rows.children[2].onclick()
+  assert.equal(calls.length,0)
+  row.at = Date.now()
+  await context.tick()
+  assert.equal(ids.rows.children[2]['aria-pressed'],'true')
+  const send = ids.reply.children[1]
+  await Promise.all([send.onclick(),send.onclick()])
+  assert.equal(calls.length,1)
+  assert.equal(calls[0][0],'reply_choice')
+  assert.deepEqual({...calls[0][1]}, {session:'ses_1', form:'frm_1', index:1})
+  assert.equal(ids.reply.children[1].disabled,true)
+  row.questions[0].form='frm_2'
+  await context.tick()
+  assert.equal(ids.reply.children[1].disabled,true)
+  assert.equal(ids.rows.children[2]['aria-pressed'],'false')
+  row.questions=[]
+  row.state='running'
+  await context.tick()
+  assert.equal(ids.reply.hidden,true)
+})
+test('complex forms and permission requests switch to OpenCode without submitting', async () => {
+  for (const questions of [[], [{text:'Type a reason', options:[]}]]) {
+    const row = {...run('ses_2','review'), agent:'OpenCode',questions}
+    const {ids,context} = await boot([row],true)
+    const calls=[]
+    context.action = name => calls.push(name)
+    await ids.stack.children[0].onclick()
+    if (!questions.length) await ids.rows.children[0].onclick()
+    assert.equal(ids.reply.children.length,1)
+    await ids.reply.children[0].onclick()
+    assert.deepEqual(calls,['show_opencode'])
+    assert.equal(ids.full.hidden,true)
+  }
+})

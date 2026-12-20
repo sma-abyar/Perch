@@ -1,12 +1,20 @@
 # Perch
 
+## Standalone Windows widget · 0.4.0
+
+Run **dist/Perch.exe** or [build it from source](desktop/README.md). Click the slim strip at the top of the screen to see agent sessions. Use **Collapse** for compact rows or **Icons** for status rings alone. Drag a logo to dock. Use the tray menu to reset, hide or quit.
+
+This Rust and Tauri 2 build monitors Codex (including local Codex sessions inside ChatGPT Desktop), Claude Code, OpenCode and visible ChatGPT windows. ChatGPT status depends on accessible controls. See [source coverage and limits](desktop/README.md). For supported OpenCode forms, choose an option and click Send answer to submit it. Permission decisions stay in the source app.
+
+## Previous OpenCode plugin · 0.2.1
+
 A floating Rune window plugin for **OpenCode Desktop 2.6.0-2.6.1 on Windows** (plugin contract 1.21). Watch five local sessions in one corner of the screen, follow their activity, and review single-use permission requests without losing your place.
 
-**Status:** implemented (`0.2.0`). Installable Psychoscript GUI plugin with `plugin.toml`, `init.js`, `domain.js`, `transport.js`, `view.js`, `placement.js`, `display.js` and `mode.js`. No legacy Electron `.cjs` bundle, native binary, standalone app or external server is used.
+**Status:** implemented (`0.2.1`). Installable Psychoscript GUI plugin with `plugin.toml`, `init.js`, `domain.js`, `transport.js`, `view.js`, `placement.js`, `display.js` and `mode.js`. No legacy Electron `.cjs` bundle, native binary, standalone app or external server is used.
 
 ![Perch overview with simulated data](docs/screenshots/overview-demo.png)
 
-> Screenshots show the earlier 0.1.0 layout. All screenshots use the explicit **SIMULATED** demo dataset. They were captured from the real OpenCode Desktop 2.6.0 host in an isolated `RUNE_DIRS_ROOT` profile at Windows 125% scaling using a temporary test copy that auto-opened the demo; the shipped plugin opens its window on start but never shows demo data automatically.
+> Screenshots show the earlier 0.1.0 layout. All screenshots use the explicit **SIMULATED** demo dataset. They were captured from the real OpenCode Desktop 2.6.0 host in an isolated `RUNE_DIRS_ROOT` profile at Windows 125% scaling using a temporary test copy that auto-opened the demo; the current plugin starts hidden.
 
 ## What it does
 
@@ -29,11 +37,11 @@ A floating Rune window plugin for **OpenCode Desktop 2.6.0-2.6.1 on Windows** (p
 
 Run `pwsh -NoProfile -File ./scripts/install.ps1` from the repository root. It backs up an existing reply-enabled installation under `%LOCALAPPDATA%\Perch\backups` and writes the primary display work area into the installed display.js. Restart Desktop when convenient and review its plugin trust prompt. Repeat after changing the primary display, scale or taskbar layout.
 
-Drag the dotted grip on the overview or compact strip. Release within 32 logical points of an edge to snap. Use **Perch: Move to top-right** or the other three corners for exact placement. **Perch: Reset position** returns to the default corner. The plugin stores the last position separately from pins.
+Drag the dotted grip on the overview or compact strip. Release within 32 logical points of an edge to snap flush. The attached corners flatten, the arrow faces the opening direction and the free side rebounds briefly. Use **Perch: Move to top-right** or the other three corners for exact placement. **Perch: Reset position** returns to the default corner. The plugin stores the last position separately from pins.
 
 ### From the archive (normal reply-enabled build)
 
-1. Unpack `dist/perch-0.2.0.zip` into the OpenCode Desktop plugin folder for your channel. On Windows stable builds this is:
+1. Unpack `dist/perch-0.2.1.zip` into the OpenCode Desktop plugin folder for your channel. On Windows stable builds this is:
 
    ```text
    %APPDATA%\rune-opencode.stable\plugins\perch\
@@ -44,14 +52,14 @@ Drag the dotted grip on the overview or compact strip. Release within 32 logical
 2. Start/restart OpenCode Desktop. On first run the host asks **Enable plugin "Perch"?** and lists source provenance and the two requested capabilities:
    - `windows` — register and control the floating Rune windows;
    - `server-write` — send guarded permission replies to the local OpenCode server.
-3. Perch opens automatically when the plugin starts. Use the command palette command **Perch: Show / Hide Perch** to hide or reopen it.
+3. Perch starts hidden. Run **Perch: Show / Hide Perch** from the command palette to open the overlay.
 4. Verify loading from a terminal with:
 
    ```powershell
    opencode-desktop --plugin-index
    ```
 
-   The index should list `perch 0.2.0 (contract 1.21, ...)` and its commands.
+   The index should list `perch 0.2.1 (contract 1.21, ...)` and its commands.
 
 ### Development / isolated launch
 
@@ -63,7 +71,7 @@ opencode-desktop --plugin-dir .\plugin
 
 ### Monitor-only build
 
-`dist/perch-0.2.0-monitor-only.zip` omits `server-write`, sets `mode.js` to `{ monitorOnly: true }`, and disables Allow/Deny in the UI while keeping monitoring, notifications, forms hand-off and history. See [docs/monitoring-only.md](docs/monitoring-only.md).
+`dist/perch-0.2.1-monitor-only.zip` omits `server-write`, sets `mode.js` to `{ monitorOnly: true }`, and disables Allow/Deny in the UI while keeping monitoring, notifications, forms hand-off and history. See [docs/monitoring-only.md](docs/monitoring-only.md).
 
 ## Use
 
@@ -88,11 +96,11 @@ opencode-desktop --plugin-dir .\plugin
 
 Evidence, pinned upstream source links and wire mappings are in [docs/compatibility.md](docs/compatibility.md).
 
-Verified on the real OpenCode Desktop host in isolated profiles (2.6.0 and 2.6.1): the real **Enable plugin "Perch"?** trust prompt, Settings > Extensions > Plugins Reload and Disable, automatic frameless window opening on start (2.6.1: 470x275 physical at 125%, non-client 0x0), and a live isolated permission round-trip where real **Allow once** / **Deny** clicks each sent exactly one guarded reply POST (`{"decision":"once"}` / `{"decision":"reject"}`, HTTP 204) and cleared the pending request without saving allow rules. The user's live service/sessions were not used for the write test.
+Verified on the real OpenCode Desktop host in isolated profiles (2.6.0 and 2.6.1): the real **Enable plugin "Perch"?** trust prompt, Settings > Extensions > Plugins Reload and Disable, earlier builds’ automatic frameless window opening on start (2.6.1: 470x275 physical at 125%, non-client 0x0), and a live isolated permission round-trip where real **Allow once** / **Deny** clicks each sent exactly one guarded reply POST (`{"decision":"once"}` / `{"decision":"reject"}`, HTTP 204) and cleared the pending request without saving allow rules. The user's live service/sessions were not used for the write test.
 
 Known limits on contract 1.21 / Desktop 2.6.0-2.6.1:
 
-- Contract 1.21 does not provide monitor work areas. The installer calibrates one primary display. A plain archive defaults to the upper left with only left and top snapping. Drag uses Rune pointer events and position updates via Windows.Open. Drag samples are coalesced before moving the window. A 96 ms settling animation handles edge snapping. Native resize timing still depends on the host.
+- Contract 1.21 does not provide monitor work areas. The installer calibrates one primary display. A plain archive defaults to the upper left with only left and top snapping. Drag uses Rune pointer events and position updates via Windows.Open. Drag samples are coalesced before moving the window. A 96 ms slide precedes a 272 ms rebound. Reduced motion skips both. Native resize timing still depends on the host.
 - The host `ServerEvent` exposes only `type`, `data` and `serverId` (no top-level event ID/created/directory). Perch uses `eventID`/`executionEventID`/`eventCreated` when the host adds them, a bounded fingerprint for immediate duplicates, and resnapshot reconciliation.
 - Host event delivery is scoped to the active server; reads and writes for Perch always explicitly target `{ server: "local" }`, and polling/30 s reconciliation keeps local data accurate if the active tab switches to a remote server.
 - No ordered plan/step metadata is available from verified session/event fields, so the selected run shows a spinner for unknown progress instead of fabricated percentages/segments. Verified changed-file counts are not fetched; omit rather than fabricate.
@@ -123,9 +131,9 @@ node scripts/measure.mjs
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
 ```
 
-- `node --test` runs 71 pure-JS, fake-host and view tests (`tests/`), including reduced-motion suppression, native transition keys, placement, two-hour expiry, content-sized window height and automatic frameless window opening.
+- `node --test` runs pure-JS, fake-host and view tests (`tests/`), including reduced-motion suppression, native transition keys, placement, two-hour expiry, content-sized window height and command-only window opening.
 - `node scripts/validate.mjs` validates `plugin/plugin.toml` against the pinned contract 1.21 schema in `schemas/plugin.schema.json`.
-- `scripts/package.ps1` validates manifests, rejects forbidden files (`.cjs`, native binaries, Node runtime files, tests, credentials), builds `dist/perch-0.2.0.zip` and `dist/perch-0.2.0-monitor-only.zip`, and writes `.sha256` files.
+- `scripts/package.ps1` validates manifests, rejects forbidden files (`.cjs`, native binaries, Node runtime files, tests, credentials), builds `dist/perch-0.2.1.zip` and `dist/perch-0.2.1-monitor-only.zip`, and writes `.sha256` files.
 - CI (`.github/workflows/ci.yml`) runs tests, schema validation, synthetic measurement and packaging on Windows; it does not publish a release.
 
 ## Uninstall

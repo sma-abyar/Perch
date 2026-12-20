@@ -4,12 +4,20 @@ use serde_json::Value;
 pub(crate) struct Question {
     #[serde(skip)]
     call: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) form: Option<String>,
+    #[serde(skip)]
+    pub(crate) source: Option<Value>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    description: String,
     #[serde(skip)]
     index: usize,
     #[serde(skip)]
     asynchronous: bool,
     text: String,
     options: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    hints: Vec<String>,
 }
 
 fn label(v: &Value) -> Option<String> {
@@ -48,10 +56,19 @@ fn add(list: &mut Vec<Question>, call: &str, data: &Value, asynchronous: bool) {
             .collect();
         list.push(Question {
             call: call.into(),
+            form: None,
+            source: None,
+            description: item["description"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .take(1500)
+                .collect(),
             index,
             asynchronous,
             text,
             options,
+            hints: Vec::new(),
         });
     }
 }
@@ -60,10 +77,66 @@ pub(crate) fn forms(data: &Value) -> Vec<Question> {
     let mut list = vec![];
     for item in data["data"].as_array().into_iter().flatten() {
         if let Some(id) = item["id"].as_str() {
+            let before = list.len();
             add(&mut list, id, item, false);
+            if list.len() == before + 1 && answer(item, 0).is_some() {
+                list[before].hints = item["fields"][0]["options"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|o| {
+                        o["description"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .chars()
+                            .take(500)
+                            .collect()
+                    })
+                    .collect();
+                list[before].form = Some(id.into());
+                list[before].source = Some(item.clone());
+            }
         }
     }
     list
+}
+
+// A choice can only answer a complete single-field form. Keep the
+// provider's option values on the Rust side, distinct from display labels.
+pub(crate) fn answer(form: &Value, index: usize) -> Option<Value> {
+    let id = form["id"].as_str()?;
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        return None;
+    }
+    let [field] = form["fields"].as_array()?.as_slice() else {
+        return None;
+    };
+    if field["type"] != "string"
+        || field["hidden"] == true
+        || !field["when"].is_null()
+        || !form["questions"].is_null()
+    {
+        return None;
+    }
+    let key = field["key"].as_str()?;
+    let options = field["options"].as_array()?;
+    if key.is_empty()
+        || options.len() > 40
+        || options.iter().any(|o| {
+            o["label"]
+                .as_str()
+                .is_none_or(|s| s.trim().is_empty() || s.chars().count() > 1500)
+                || !o["value"].is_string()
+        })
+    {
+        return None;
+    }
+    let value = options.get(index)?["value"].as_str()?;
+    Some(serde_json::json!({"answer":{(key):value}}))
 }
 
 fn finish(list: &mut Vec<Question>, id: &Value, receipt: bool) {
@@ -221,6 +294,26 @@ mod tests {
             );
         }
         assert!(q.is_empty())
+    }
+    #[test]
+    fn choice_uses_provider_value_and_rejects_incomplete_forms() {
+        let mut form = json!({"id":"frm_x","sessionID":"ses_a","fields":[{"key":"pick","title":"انتخاب","type":"string","options":[{"label":"بله","value":"yes_value"},{"label":"نه","value":"no_value"}]}]});
+        let q = forms(&json!({"data":[form]}));
+        assert_eq!(q[0].form.as_deref(), Some("frm_x"));
+        assert!(!serde_json::to_string(&q).unwrap().contains("yes_value"));
+        assert_eq!(
+            answer(&form, 1),
+            Some(json!({"answer":{"pick":"no_value"}}))
+        );
+        assert!(answer(&form, 2).is_none());
+        form["fields"][0]["type"] = json!("multiselect");
+        assert!(answer(&form, 0).is_none());
+        form["fields"][0]["type"] = json!("string");
+        form["fields"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type":"string","key":"other"}));
+        assert!(answer(&form, 0).is_none());
     }
     #[test]
     fn opencode_fields() {
