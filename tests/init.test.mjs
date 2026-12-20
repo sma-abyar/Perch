@@ -129,7 +129,7 @@ function fakeUi() {
         ui[name] = (...args) => {
             let props = {};
             let children = [];
-            if (name === "text" || name === "shimmer") {
+            if (name === "icon" || name === "text" || name === "shimmer") {
                 children = [args[0]];
                 if (isObj(args[1]) && isObj(args[2])) props = { ...args[1], ...args[2] };
                 else if (isObj(args[1])) props = { ...args[1] };
@@ -572,6 +572,8 @@ function createHost(backend, opts = {}) {
 async function boot(host) {
     host.load();
     await host.task.flush();
+    assert.equal(host.windowCalls.length, 0, "startup leaves the desktop clear");
+    host.command("toggle").run();
 }
 
 test("registers windows, commands, settings and bootstraps local sessions without demo", async () => {
@@ -596,7 +598,7 @@ test("registers windows, commands, settings and bootstraps local sessions withou
     assert.equal(primary.transparent, true);
     assert.equal(primary.clickThrough, false);
     assert.equal(typeof primary.render, "function");
-    assert.equal(host.openWindows.has("perch"), true, "window opens automatically on plugin start");
+    assert.equal(host.openWindows.has("perch"), true, "toggle opens the overlay");
     assert.equal("framed" in host.storeValue("preferences", {}).Get(), false, "no framed preference is stored");
     assert.ok(host.command("toggle") && host.command("pin") && host.command("quiet") && host.command("status") && host.command("demo"));
     assert.equal(host.command("movable"), undefined, "framed window command is gone");
@@ -611,9 +613,9 @@ test("registers windows, commands, settings and bootstraps local sessions withou
     assert.match(text, /1 needs review/);
     assert.ok(!/SIMULATED/.test(text), "demo never appears automatically");
     assert.equal(host.notifications.calls.length, 0, "initial history silent");
-    // toggle command closes the auto-opened window and reopens it once
+    // toggle command closes the window and reopens it once
     const opensBeforeToggle = host.windowCalls.filter((c) => c.op === "open" && c.id === "perch").length;
-    assert.ok(opensBeforeToggle >= 1, "auto-opened on start");
+    assert.ok(opensBeforeToggle >= 1, "opened by command");
     host.command("toggle").run();
     assert.equal(host.openWindows.has("perch"), false);
     assert.equal(host.windowCalls.filter((c) => c.op === "close" && c.id === "perch").length, 1);
@@ -1130,18 +1132,18 @@ test("frameless grip moves the overlay, snaps on release and remembers position"
     grip.onDrag({phase:"down"});
     grip.onDrag({phase:"move", dx:81, dy:22});
     await host.task.advance(16);
-    assert.deepEqual([last().x, last().y], [93,34]);
+    assert.deepEqual([last().x, last().y], [81,22]);
     grip.onDrag({phase:"up"});
     await host.task.advance(32);
-    assert.ok(last().y > 12 && last().y < 34);
+    assert.ok(last().y > 0 && last().y < 22);
     await host.task.advance(80);
-    assert.deepEqual([last().x, last().y], [93,12]);
-    assert.equal(host.storeValue("placement", {}).Get().x, 93);
+    assert.deepEqual([last().x, last().y], [81,0]);
+    assert.equal(host.storeValue("placement", {}).Get().x, 81);
     host.command("toggle").run();
     host.command("toggle").run();
-    assert.equal(last().x, 93);
+    assert.equal(last().x, 81);
     host.command("reset-position").run();
-    assert.equal(last().x, 12);
+    assert.equal(last().x, 0);
 });
 
 test("drag coalesces local samples and ignores redundant release and recenter events", async () => {
@@ -1154,12 +1156,12 @@ test("drag coalesces local samples and ignores redundant release and recenter ev
     await host.task.advance(16);
     assert.equal(host.windowCalls.length, before + 1);
     const {x,y} = host.windowCalls.at(-1).options;
-    assert.deepEqual([x,y], [132,92]);
+    assert.deepEqual([x,y], [120,80]);
     grip.onDrag({phase: "move", dx: 0, dy: 0});
     grip.onDrag({phase: "up"});
     await host.task.advance(150);
     assert.equal(host.windowCalls.length, before + 1);
-    assert.equal(host.storeValue("placement", {}).Get().x, 132);
+    assert.equal(host.storeValue("placement", {}).Get().x, 120);
 });
 
 test("a new drag cancels settling and close cancels queued movement", async () => {
@@ -1219,5 +1221,32 @@ test("expansion reveals a stable card with one native resize and honors reduced 
         await host.task.advance(240);
         assert.equal(mask().props.clip, false);
         assert.equal(host.windowCalls.length, before + 1);
+    }
+});
+
+test("docking compresses the free side without resizing the native window", async () => {
+    for (const reducedMotion of [false, true]) {
+        const host = createHost(makeBackend({ sessions: [], permissions: {} }), { reducedMotion });
+        await boot(host);
+        const grip = allNodes(host.render()).find(n => n.props.key === "grip").props;
+        grip.onDrag({ phase: "down" });
+        grip.onDrag({ phase: "move", dx: 100, dy: 20 });
+        await host.task.advance(16);
+        grip.onDrag({ phase: "up" });
+        await host.task.advance(96);
+        const last = host.windowCalls.at(-1).options;
+        const count = host.windowCalls.length;
+        assert.equal(last.y, 0);
+        await host.task.advance(48);
+        const mask = () => host.render().children[0].props;
+        assert.deepEqual(mask().corners, [0, 0, 20, 20]);
+        if (reducedMotion) assert.equal(mask().clip, false);
+        else {
+            assert.ok(mask().h < last.height);
+            assert.equal(mask().offset.y, 0);
+        }
+        await host.task.advance(260);
+        assert.equal(mask().clip, false);
+        assert.equal(host.windowCalls.length, count);
     }
 });

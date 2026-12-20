@@ -6,19 +6,20 @@ function createView(ui) {
         return !reduceMotion;
     }
     const C = {
-        surface: ui.hex("#191919"),
-        outline: ui.hex("#303030"),
-        block: ui.hex("#141414"),
-        hover: ui.hex("#242428"),
-        press: ui.hex("#2D2D33"),
+        surface: ui.hex("#181A20"),
+        outline: ui.hex("#363A45"),
+        block: ui.hex("#111319"),
+        hover: ui.hex("#303440"),
+        press: ui.hex("#3B4050"),
         text: ui.hex("#F3F3F3"),
-        secondary: ui.hex("#ABABAB"),
-        progress: ui.hex("#86ACFF"),
-        success: ui.hex("#65DC86"),
+        secondary: ui.hex("#ADB4C4"),
+        progress: ui.hex("#91B7FF"),
+        success: ui.hex("#6CDDB7"),
         review: ui.hex("#FFC266"),
         failure: ui.hex("#FF8984"),
     };
 
+    let edge;
     const ROOT = Object.freeze({
         w: "full",
         h: "full",
@@ -111,8 +112,18 @@ function createView(ui) {
         }, children);
     }
 
-    function glyphNode(glyph, color, label, extra) {
-        return ui.text(glyph, { w: 20, size: 14, color, textAlign: "center", label: label, ...(extra || {}) });
+    const icons = {
+        "!": "circle-exclamation", "?": "help", "×": "circle-x", "✓": "circle-check",
+        "◌": "refresh", "↻": "refresh", "⊘": "circle-ban-sign", "·": "clock",
+        "◉": "status-active", "◇": "status", "○": "status", "…": "clock",
+    };
+
+    function glyphNode(glyph, color, label, extra = {}) {
+        const size = extra.size || 16;
+        if (glyph === "●") return ui.box({ w: 7, h: 7, radius: 4, fill: color, label }, []);
+        return ui.box({ w: extra.w || 20, h: size, align: "center", justify: "center", label }, [
+            ui.icon(icons[glyph] || "status", { size, color }),
+        ]);
     }
 
     function buttonNode(spec) {
@@ -143,16 +154,28 @@ function createView(ui) {
             props.pressScale = 0.97;
             props.bounce = 0.2;
         }
+        if (!disabled && typeof spec.onPress === "function") props.onPress = spec.onPress;
+        const arrow = spec.key === "expand" || spec.key === "compact";
+        if (arrow || spec.key === "back") {
+            return ui.box({ ...props, w: 26, px: 0, fill: C.block, help: props.label }, [
+                ui.box({ rotate: arrow ? edge.angle + (spec.key === "compact" ? 180 : 0) : 0 }, [
+                    ui.icon(arrow ? "chevron-down" : "arrow-left", { size: 16, color: C.text }),
+                ]),
+            ]);
+        }
+        const deny = spec.key === "deny";
+        const allow = spec.key === "allow-once";
         if (!ghost) {
-            props.border = C.outline;
+            props.fill = deny ? ui.hex("#342329") : allow ? ui.hex("#19332F") : C.hover;
+            props.border = deny ? ui.hex("#60353D") : allow ? ui.hex("#27544B") : C.outline;
+            props.hover = C.press;
             props.borderWidth = 1;
         }
-        if (!disabled && typeof spec.onPress === "function") props.onPress = spec.onPress;
         return ui.box(props, [
             ui.text(text, {
                 size: small ? 12 : 13,
                 weight: "medium",
-                color: ghost ? C.secondary : C.text,
+                color: deny ? C.failure : allow ? C.success : ghost ? C.secondary : C.text,
                 noWrap: true,
                 dir: "auto",
             }),
@@ -162,7 +185,6 @@ function createView(ui) {
     function backButton(view, actions, label) {
         return buttonNode({
             key: "back",
-            text: "‹",
             label: label || "Back",
             variant: "ghost",
             size: "small",
@@ -177,9 +199,9 @@ function createView(ui) {
         const compact = Boolean(opts && opts.compact);
         const grip = ui.box({
             key: "grip", w: 22, h: 26, align: "center", justify: "center",
-            radius: 8, hover: C.hover, label: "Drag Perch",
+            radius: 8, hover: C.hover, cursor: "grab", label: "Drag Perch",
             onDrag: view.Handler((event) => actions.dragGrip(event)),
-        }, [textNode("⠿", { size: 15, color: C.secondary })]);
+        }, [ui.icon("dot-grid", { size: 16, color: C.secondary })]);
         const children = [grip];
         if (compact) {
             const active = model.rows.find((row) => row.state === "running");
@@ -199,7 +221,7 @@ function createView(ui) {
             children.push(textNode(offline ? (state.connection.state === "connecting" ? "Sync…" : "Offline") : caption, {
                 size: 12, color: header.review ? C.review : C.text, tabular: true, truncate: true, label: summary,
             }));
-            children.push(buttonNode({ key: "expand", text: "▾", label: "Expand overview", variant: "ghost", size: "small",
+            children.push(buttonNode({ key: "expand", label: "Expand overview", variant: "ghost", size: "small",
                 onPress: view.Handler(() => actions.toggleCompact()) }));
             return ui.row({ ...HEADER, key: "header", h: 34, px: 6, gap: 3, label: summary + ", " + conn.label }, children);
         }
@@ -209,7 +231,7 @@ function createView(ui) {
             children.push(
                 ui.box(
                     {
-                        key: "review-link",
+                        key: "review-link", fill: ui.hex("#372D20"),
                         role: "button",
                         focusable: true,
                         label: `${header.review} needs review`,
@@ -233,11 +255,10 @@ function createView(ui) {
         if (state.demo) {
             children.push(textNode("SIM", { size: 11, weight: "semibold", color: C.review, label: "Simulated data" }));
         }
-        children.push(textNode(conn.glyph, { size: 12, color: conn.color, label: conn.label }));
+        children.push(glyphNode(conn.glyph, conn.color, conn.label));
         children.push(
             buttonNode({
                 key: "compact",
-                text: "▴",
                 label: "Compact overview",
                 variant: "ghost",
                 size: "small",
@@ -313,7 +334,7 @@ function createView(ui) {
             textNode(row.project, { w: 104, size: 13, weight: "medium", color: C.text, truncate: true, dir: "auto" }),
             ui.col({ grow: 1, gap: 0, shrink: true, minW: 0 }, middle),
             textNode(clock, { w: 42, size: 12, color: C.secondary, tabular: true, textAlign: "end", label: elapsed ? `${row.stateLabel} ${elapsed}` : row.stateLabel }),
-            textNode("›", { w: 14, size: 14, color: C.secondary, textAlign: "end" }),
+            ui.icon("chevron-right", { size: 14, color: C.secondary }),
         ];
         return ui.row(
             {
@@ -337,7 +358,7 @@ function createView(ui) {
         if (compact) {
             return ui.frame(
                 {
-                    ...ROOT,
+                    ...ROOT, corners: edge.corners,
                     h: 36,
                     minH: 36,
                     key: "perch-root",
@@ -353,7 +374,7 @@ function createView(ui) {
         const body = ui.col({ key: "rows", w: "full", grow: 1, gap: 0, scrollY: true, py: 2, layout: motion() }, rows);
         return ui.frame(
             {
-                ...ROOT,
+                ...ROOT, corners: edge.corners,
                 key: "perch-root",
                 label: `Perch overview: ${model.header.running} running, ${model.header.review} needs review`,
                 keys: ["Escape"],
@@ -368,7 +389,7 @@ function createView(ui) {
         const empty = model.empty;
         const conn = connectionInfo(model.state);
         const children = [
-            textNode(conn.glyph, { size: 24, color: conn.color, label: empty.title }),
+            glyphNode(conn.glyph, conn.color, empty.title, {size: 24, w: 24}),
             textNode(empty.title, { size: 14, weight: "medium", color: C.text, textAlign: "center" }),
             textNode(empty.detail, { size: 12, color: C.secondary, textAlign: "center", wrap: true }),
         ];
@@ -414,7 +435,7 @@ function createView(ui) {
         );
         return ui.frame(
             {
-                ...ROOT,
+                ...ROOT, corners: edge.corners,
                 key: "perch-root",
                 label: empty.title,
                 keys: ["Escape"],
@@ -471,9 +492,9 @@ function createView(ui) {
                 const actGlyphNode =
                     act.status === "running" && motion()
                         ? ui.box({ w: 16, h: 16, align: "center", justify: "center", shrink: false, loop: "spin:1.8" }, [
-                              textNode(actGlyph, { w: 16, size: 12, color: actColor, label: act.status }),
+                              glyphNode(actGlyph, actColor, act.status, { w: 16, size: 14 }),
                           ])
-                        : textNode(actGlyph, { w: 16, size: 12, color: actColor, label: act.status });
+                        : glyphNode(actGlyph, actColor, act.status, { w: 16, size: 14 });
                 bodyChildren.push(
                     ui.row(
                         {
@@ -532,7 +553,7 @@ function createView(ui) {
         }
         return ui.frame(
             {
-                ...ROOT,
+                ...ROOT, corners: edge.corners,
                 key: "perch-root",
                 label: `${row.stateLabel}: ${row.fullTitle}`,
                 keys: ["Escape"],
@@ -636,7 +657,7 @@ function createView(ui) {
             );
             return ui.frame(
                 {
-                    ...ROOT,
+                    ...ROOT, corners: edge.corners,
                     key: "perch-root",
                     label: "Answer needed in OpenCode",
                     keys: ["Escape"],
@@ -757,7 +778,7 @@ function createView(ui) {
         );
         return ui.frame(
             {
-                ...ROOT,
+                ...ROOT, corners: edge.corners,
                 key: "perch-root",
                 label: reviewTitle(review),
                 keys: ["Escape"],
@@ -861,7 +882,7 @@ function createView(ui) {
         );
         return ui.frame(
             {
-                ...ROOT,
+                ...ROOT, corners: edge.corners,
                 key: "perch-root",
                 label: "Choose sessions to pin",
                 keys: ["Escape"],
@@ -880,6 +901,7 @@ function createView(ui) {
 
     function render(viewArg, model, actions, props) {
         reduceMotion = Boolean(viewArg && viewArg.reducedMotion);
+        edge = props?.edge || { angle: 0 };
         const state = model.state;
         const level = state.ui.level;
         if (level === "review" && model.review) return renderReview(viewArg, model, actions);
@@ -890,7 +912,16 @@ function createView(ui) {
         return renderOverview(viewArg, model, actions);
     }
 
-    function revealCard(card, frame) {
+    function revealCard(card, frame, dock = {}, bounds, compression) {
+        if (compression && !frame) {
+            // Clip only the free sides. Keep the layout and hit targets stationary.
+            const dw = dock.left || dock.right ? Math.round(14 * compression) : 0;
+            const dh = dock.top || dock.bottom ? Math.round(9 * compression) : 0;
+            frame = {
+                from: { width: bounds.width - dw, height: bounds.height - dh },
+                to: bounds, dx: dock.right ? dw : 0, dy: dock.bottom ? dh : 0, progress: 0,
+            };
+        }
         // Preserve this tree after the last frame to avoid replaying enter effects.
         const { from, to, dx, dy, progress } = frame || { progress: 1 };
         const w = frame ? Math.round(from.width + (to.width - from.width) * progress) : "full";
@@ -901,11 +932,11 @@ function createView(ui) {
         const y = frame ? Math.round(dy * (1 - progress)) : 0;
         // Keep the inner layout at final size so labels never rewrap during expansion.
         return ui.col({ key: "reveal-anchor", w: "full", h: "full", align: "start" }, [
-            ui.col({ key: "reveal-mask", w, h, shrink: false, clip: Boolean(frame), radius: 20,
+            ui.col({ key: "reveal-mask", w, h, shrink: false, clip: Boolean(frame), corners: dock.corners, radius: 20,
                 offset: frame ? { x, y } : undefined, fill: frame ? C.surface : undefined }, [
                 ui.col({ key: "reveal-card", w: frame ? to.width : "full", h: frame ? to.height : "full", shrink: false,
                     offset: frame ? { x: -x, y: -y } : undefined,
-                    opacity: Math.min(1, Math.max(0, (progress - 0.08) / 0.86)) }, [card]),
+                    opacity: compression ? 1 : Math.min(1, Math.max(0, (progress - 0.08) / 0.86)) }, [card]),
             ]),
         ]);
     }

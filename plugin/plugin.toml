@@ -1,7 +1,7 @@
 #:schema ../schemas/plugin.schema.json
 id = "perch"
 name = "Perch"
-version = "0.2.0"
+version = "0.2.1"
 contract = "1.21"
 description = "Watch five local OpenCode sessions and review permission requests."
 entry = "init.js"

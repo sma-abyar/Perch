@@ -4,7 +4,7 @@ const D = require("./domain.js");
 const T = require("./transport.js");
 const { createView } = require("./view.js");
 
-const { place } = require("./placement.js");
+const { place, dock } = require("./placement.js");
 const area = require("./display.js");
 const viewRenderer = createView(ui);
 const WINDOW_PRIMARY = "perch";
@@ -59,7 +59,12 @@ module.exports = plugin.defineWindow((ctx) => {
     let lastWindowHeight = null;
     const placementStore = Store.Value("placement", {});
     const saved = placementStore.Get();
-    let position = saved && Number.isFinite(saved.x) ? saved : null;
+    // Preserve left/top attachments saved by builds with a 12-point inset.
+    let position = saved && Number.isFinite(saved.x) ? {
+        ...saved,
+        x: saved.x === area.x + 12 ? area.x : saved.x,
+        y: saved.y === area.y + 12 ? area.y : saved.y,
+    } : null;
     let drag = null;
     let moveTimer = null;
     let lastWidth = null;
@@ -1037,14 +1042,22 @@ module.exports = plugin.defineWindow((ctx) => {
         revealTimer = schedule(0.016, advance);
     }
 
+    let compression = 0;
     function stopMove() {
+        if (compression) {
+            compression = 0;
+            changed.Fire();
+        }
         if (moveTimer) moveTimer.cancel();
         moveTimer = null;
     }
 
     function moveTo(next) {
         if (position.x === next.x && position.y === next.y) return;
+        const edgeChanged = position.right !== next.right || position.bottom !== next.bottom ||
+            (position.x === area.x) !== (next.x === area.x) || (position.y === area.y) !== (next.y === area.y);
         position = next;
+        if (edgeChanged) changed.Fire();
         Windows.Open(WINDOW_PRIMARY, { width: lastWidth, height: lastWindowHeight, x: next.x, y: next.y });
     }
 
@@ -1056,6 +1069,7 @@ module.exports = plugin.defineWindow((ctx) => {
         lastWindowHeight = size.height;
         lastWidth = size.width;
         if (from) beginReveal(from, size, origin);
+        changed.Fire();
         Windows.Open(WINDOW_PRIMARY, { ...size, x: position.x, y: position.y });
     }
 
@@ -1070,21 +1084,27 @@ module.exports = plugin.defineWindow((ctx) => {
             showAt(size, target, false);
             return;
         }
-        if (reducedMotion || (origin.x === target.x && origin.y === target.y)) {
+        const attached = target.right || target.bottom || target.x === area.x || target.y === area.y;
+        if (reducedMotion || !attached || !windowFocused(WINDOW_PRIMARY)) {
             moveTo(target);
             return;
         }
         const start = System.Now();
         const tick = () => {
             moveTimer = null;
-            if (disposed || !Windows.IsOpen(WINDOW_PRIMARY) || !windowFocused(WINDOW_PRIMARY)) return;
+            if (disposed || !Windows.IsOpen(WINDOW_PRIMARY)) return;
+            if (!windowFocused(WINDOW_PRIMARY)) { stopMove(); return; }
             const t = Math.min(1, Math.max(0, (System.Now() - start) / 96));
             const k = t * (2 - t);
             moveTo(t === 1 ? target : place(area, size, {
                 x: origin.x + (target.x - origin.x) * k,
                 y: origin.y + (target.y - origin.y) * k,
             }, false));
-            if (t < 1) moveTimer = schedule(0.016, tick);
+            // Compress the free face after contact and damp the rebound.
+            const phase = Math.max(0, Math.min(1, (System.Now() - start - 96) / 272));
+            compression = phase === 1 ? 0 : Math.abs(Math.sin(phase * Math.PI * 2)) * (1 - phase) ** 2;
+            if (t === 1) changed.Fire();
+            if (phase < 1) moveTimer = schedule(0.016, tick);
         };
         moveTimer = schedule(0.016, tick);
     }
@@ -1664,8 +1684,9 @@ module.exports = plugin.defineWindow((ctx) => {
             reveal.ready = true;
         }
         const ownedElsewhere = !isOwner && !state.demo;
-        const card = viewRenderer.render(view, buildModel(ownedElsewhere), actions, props);
-        return viewRenderer.revealCard(card, reducedMotion ? null : reveal);
+        const edge = dock(area, position, props.height <= 36 ? 18 : 20);
+        const card = viewRenderer.render(view, buildModel(ownedElsewhere), actions, { ...props, edge });
+        return viewRenderer.revealCard(card, reducedMotion ? null : reveal, edge, props, reducedMotion ? 0 : compression);
     }
 
     // One frameless floating window; the native OS frame would add unwanted titlebar chrome.
@@ -1960,6 +1981,4 @@ module.exports = plugin.defineWindow((ctx) => {
     // Ownership: exactly one host window runs the monitor; the lease hands over if it closes.
     if (claimOwnership()) onBecameOwner();
     schedule(1, ownerTick);
-    // Show the card as soon as the plugin starts, so enabling/reloading visibly opens Perch.
-    openPerchWindow();
 });

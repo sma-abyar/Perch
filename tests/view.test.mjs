@@ -18,7 +18,7 @@ function fakeUi() {
         ui[name] = (...args) => {
             let props = {};
             let children = [];
-            if (name === "text" || name === "shimmer") {
+            if (name === "icon" || name === "text" || name === "shimmer") {
                 children = [args[0]];
                 if (isObj(args[1]) && isObj(args[2])) props = { ...args[1], ...args[2] };
                 else if (isObj(args[1])) props = { ...args[1] };
@@ -437,7 +437,7 @@ test("review next control cycles manually and success completion shows green out
     done = D.reduce(done, { type: "SNAPSHOT_DONE", seq: 1, now: NOW, streamUp: true });
     done = D.reduce(done, { type: "OPEN_SESSION", key: D.sessionKey("local", "C:\\A", "s1"), now: NOW });
     tree = view.render(fakeView(), modelFor(done), actions, { width: 376, height: 320 });
-    const check = allNodes(tree).find((n) => n.type === "text" && n.children[0] === "✓");
+    const check = allNodes(tree).find((n) => n.type === "icon" && n.children[0] === "circle-check");
     assert.ok(check);
-    assert.equal(check.props.color, "#65DC86");
+    assert.equal(check.props.color, "#6CDDB7");
 });
