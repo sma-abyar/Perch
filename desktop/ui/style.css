@@ -223,10 +223,23 @@ svg {
   padding: 0 8px;
   border-radius: 9px;
 }
- .name { flex: 1; }
+button.row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 86px 46px 13px;
+  column-gap: 8px;
+}
+button.row time {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+  margin: 0;
+}
+.name, .action {
+  min-width: 0;
+  line-height: 20px;
+}
 .action {
   color: #aaa;
-  flex: 0 1 78px;
   font-size: 12px;
 }
 .row time {
@@ -495,6 +508,41 @@ main.right {
   color: #ceced5;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.gauge {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+}
+.gauge .brand {
+  width: 14px;
+  height: 14px;
+}
+.arc {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke-width: 2.6;
+  stroke: #ffffff26;
+  pointer-events: none;
+}
+.arc .fill {
+  stroke-dasharray: 100 100;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .arc .fill {
+    transition: stroke-dashoffset 380ms ease-out, stroke 250ms, opacity 180ms;
+  }
+}
+.amounts {
+  display: grid;
+  width: 31px;
+  line-height: 13px;
+  text-align: left;
 }
 .row.limited time,
 .row.limited svg {

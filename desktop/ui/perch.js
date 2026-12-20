@@ -140,18 +140,77 @@ function compactSize(icons = iconsOnly()) {
     }
   return { width: icons ? 36 : unit, height: 4 + 30 * Math.min(n, 8) }
 }
+function quotaArc(split, lower) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('viewBox', '0 0 28 28')
+  svg.setAttribute('class', 'arc')
+  svg.setAttribute('aria-hidden', 'true')
+  const d = split
+    ? lower ? 'M2.25 16.5 A12 12 0 0 0 25.75 16.5' : 'M2.25 11.5 A12 12 0 0 1 25.75 11.5'
+    : 'M14 2 A12 12 0 1 1 14 26 A12 12 0 1 1 14 2 Z'
+  for (const part of ['track', 'fill']) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    path.setAttribute('d', d)
+    path.setAttribute('class', part)
+    path.setAttribute('pathLength', 100)
+    path.setAttribute('stroke-linecap', 'round')
+    svg.append(path)
+  }
+  return svg
+}
 function drawUsage(sel) {
   const usage = $('usage')
-  usage.replaceChildren()
-  for (const [agent, source] of [['Codex', rows.flatMap(r => r.quotas || [])], ['OpenCode', go]]) {
-    if (sel && !sel.agent.startsWith(agent)) continue
-    for (const minutes of [300, 10080]) {
-      const q = source.filter(q => q.minutes === minutes).sort((a,b) => b.observed - a.observed)[0]
-      if (!q || q.reset * 1000 <= Date.now()) continue
-      const meter = node('span', Math.round(q.left) + '%', 'meter')
-      meter.title = agent + ' · ' + (minutes === 300 ? '5h' : '7d') + ' · ' + meter.textContent
+  const codex = rows.flatMap((r) => r.quotas || [])
+  const meters = []
+  for (const [name, source] of [['Codex', codex], ['OpenCode Go', go]]) {
+    if (sel && !sel.agent.startsWith(name.split(' ')[0])) continue
+    const windows = [300, 10080].map((minutes) =>
+      source.filter((q) => q.minutes === minutes)
+        .sort((a, b) => b.observed - a.observed)[0],
+    ).filter((q) => q && q.reset * 1000 > Date.now())
+    if (windows.length) meters.push({ name, windows })
+  }
+  const key = JSON.stringify(meters)
+  if (usage.dataset.key === key) return
+  usage.dataset.key = key
+  const layout = JSON.stringify(meters.map(m => [m.name, m.windows.map(q => q.minutes)]))
+  if (usage.dataset.layout !== layout) {
+    usage.dataset.layout = layout
+    usage.replaceChildren()
+  }
+  for (const [i, { name, windows }] of meters.entries()) {
+    let meter = usage.children[i]
+    if (!meter) {
+      meter = node('span', '', 'meter')
+      const gauge = node('span', '', 'gauge')
+      const values = node('span', '', 'amounts')
+      gauge.append(logo(name === 'Codex' ? name : 'OpenCode'))
+      windows.forEach((_, index) => {
+        gauge.append(quotaArc(windows.length === 2, index === 1))
+        values.append(node('span', ''))
+      })
+      meter.append(gauge, values)
       usage.append(meter)
     }
+    const [gauge, values] = meter.children
+    const details = [name]
+    for (const [index, q] of windows.entries()) {
+      const period = q.minutes === 300 ? '5h' : '7d'
+      const ink = q.left <= 10 ? '#f7ae70' : q.minutes === 300 ? '#9dbbff' : '#83d6bc'
+      const amount = Math.round(q.left) + '%'
+      const label = values.children[index]
+      label.textContent = amount
+      label.style.color = ink
+      const fill = gauge.children[index + 1].children[1]
+      fill.style.stroke = ink
+      fill.style.strokeDashoffset = String(100 - q.left)
+      fill.style.opacity = q.left > 0 ? '1' : '0'
+      details.push(period + ' · ' + amount + ' left · resets ' +
+        new Date(q.reset * 1000).toLocaleString() + ' · checked ' +
+        new Date(q.observed).toLocaleTimeString())
+    }
+    meter.title = details.join('\n')
+    meter.setAttribute('aria-label', meter.title)
   }
 }
 // Keep arrivals through expanded mode, where the compact DOM is hidden.

@@ -280,6 +280,34 @@ test('a restart while expanded lands once on collapse and respects reduced motio
     assert.equal(ids.stack.children[0].children[0].className.includes('arriving'), !reduce)
   }
 })
+test('one split ring per service, weekly alone gets the whole circle', async () => {
+  const quota = (minutes, left) => ({ minutes, left, observed: Date.now(), reset: Date.now()/1000 + 3600 })
+  const go = [quota(300, 50), quota(10080, 68)]
+  const row = { ...run('codex'), quotas: [quota(10080, 86)] }
+  const open = { ...run('open'), agent: 'OpenCode' }
+  const { ids, context } = await boot([row, open], true, undefined, go)
+  await ids.stack.children[0].onclick()
+  assert.equal(ids.usage.children.length, 2)
+  const [codex, opencode] = ids.usage.children
+  assert.match(codex.title, /Codex.*\n7d · 86%/)
+  assert.equal(codex.children[0].children[1].children[1].style.strokeDashoffset, '14')
+  const [, top, bottom] = opencode.children[0].children
+  assert.equal(top.children[1].style.strokeDashoffset, '50')
+  assert.equal(bottom.children[1].style.strokeDashoffset, '32')
+  assert.notEqual(top.children[1].d, bottom.children[1].d)
+  for (const arc of [top, bottom]) {
+    assert.equal(arc.children[1]['stroke-linecap'], 'round')
+  }
+  await ids.rows.children[1].onclick()
+  assert.equal(ids.usage.children.length, 1)
+  assert.match(ids.usage.children[0].title, /OpenCode Go/)
+  go.shift()
+  await context.tick()
+  const weekly = ids.usage.children[0].children[0].children[1]
+  assert.match(weekly.children[1].d, /Z$/)
+  assert.equal(weekly.children[1].style.strokeDashoffset, '32')
+})
+
 test('a delayed snapshot cannot bring a stopped session back', async () => {
   const row = run('slow')
   const { ids, context } = await boot([row], true)
@@ -377,4 +405,19 @@ test('hover keeps icons pinned through delayed resize and ignores brief exits on
     assert.equal(ids.stack.icons, true)
     assert.equal(ids.island.style.width, '')
   }
+})
+
+test('quota updates reuse the arc, empty meters leave no dot and a full meter fills the track', async () => {
+  const go = [{minutes:300, observed:Date.now(), reset:Date.now()/1000+3600, left:0}]
+  const { ids, context } = await boot([run('one')], false, undefined, go)
+  await ids.stack.children[0].onclick()
+  const meter = ids.usage.children[0]
+  const fill = meter.children[0].children[1].children[1]
+  assert.equal(fill.style.opacity, '0')
+  go[0].left = 100
+  await context.tick()
+  assert.equal(ids.usage.children[0], meter)
+  assert.equal(fill.style.opacity, '1')
+  assert.equal(fill.style.strokeDashoffset, '0')
+  assert.equal(meter.children[1].children[0].textContent, '100%')
 })
