@@ -80,7 +80,7 @@ async function boot(rows, reduce = false, edges = [false, true, false, false], g
         core: {
           invoke: async (name, size) => {
             if (name === 'snapshot') return context.snapshot ? context.snapshot() : structuredClone({ rows, go })
-            if (name === 'reply_choice' || name === 'show_opencode' || name === 'show_codex') return context.action(name, size)
+            if (name === 'reply_choice' || name === 'show_opencode' || name === 'show_codex' || name === 'show_claude') return context.action(name, size)
             layouts.push(size)
             context.innerWidth = size.width
             context.innerHeight = size.height
@@ -492,4 +492,50 @@ test('missing Codex protocol leaves the question visible for retry', async () =>
   assert.equal(ids.full.hidden,false)
   assert.match(ids.reply.children[0].textContent,/Retry/)
   assert.equal(ids.reply.children[0].disabled,false)
+})
+
+test('OpenCode displays the permission target and sends only the confirmed single decision', async () => {
+  for (const index of [0,1]) {
+    const q = {permission:'perm_x',text:'Allow external directory?',description:'C:/example',options:['Allow once','Deny']}
+    const r = {...run('ses_1','review'),agent:'OpenCode',questions:[q]}
+    const {ids,context}=await boot([r],true)
+    const calls=[]
+    context.action = (cmd,args) => calls.push({cmd,args})
+    await ids.stack.children[0].onclick()
+    assert.equal(ids.rows.children[1].textContent,q.description)
+    assert.equal(ids.reply.children[1].disabled,true)
+    ids.rows.children[2+index].onclick()
+    assert.equal(calls.length,0)
+    await ids.reply.children[1].onclick()
+    assert.equal(calls.length,1)
+    assert.equal(calls[0].args.permission,true)
+    assert.equal(calls[0].args.form,'perm_x')
+    assert.equal(calls[0].args.index,index)
+    assert.deepEqual(Array.from(calls[0].args.display),[q.text,q.description])
+  }
+})
+test('multi-field OpenCode replies wait for a complete selection',async()=>{
+  const questions=[{form:'a',text:'Go?',options:['Yes','No']},{form:'a',text:'Pick',multiple:[1,2],options:['First','Second']}]
+  const {ids,context}=await boot([{...run('s','review'),agent:'OpenCode',questions}],true)
+  let result
+  context.action=(_,args)=>{result=args}
+  await ids.stack.children[0].onclick()
+  const choices=ids.rows.children.filter(item=>item.className==='choice')
+  choices[1].onclick()
+  assert.equal(ids.reply.children[1].disabled,true)
+  choices[2].onclick()
+  choices[3].onclick()
+  await ids.reply.children[1].onclick()
+  assert.equal(JSON.stringify(result.picks),'[[1],[0,1]]')
+})
+test('Claude handoff restores the question if the desktop window is unavailable',async()=>{
+  const row={...run('claude:a','review'),agent:'Claude Code',questions:[{text:'Pick?',options:['One']}]}
+  const {ids,context}=await boot([row],true)
+  let action
+  context.action=cmd=>{action=cmd;throw Error('no window')}
+  await ids.stack.children[0].onclick()
+  await ids.reply.children[0].onclick()
+  assert.equal(action,'show_claude')
+  assert.equal(ids.full.hidden,false)
+  assert.match(ids.reply.children[0].textContent,/Retry/)
 })

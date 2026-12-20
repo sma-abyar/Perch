@@ -118,7 +118,7 @@ function rowLabel(r) {
   if (r.state === 'stopped') return labels.stopped
   return clock(r) || statusText(r)
 }
-const statusText = (r) => (question(r) ? 'Question' : labels[r.state])
+const statusText = (r) => r.questions?.[0]?.permission ? 'Permission' : question(r) ? 'Question' : labels[r.state]
 const isLive = (r) => r.state === 'running' || r.state === 'review'
 const title = (r) => r.title || r.project || r.agent
 const description = (r) =>
@@ -279,63 +279,139 @@ function drawStack() {
   return compactSize()
 }
 const replies = new Map()
-function drawReply(sel, box) {
-  const bar = $('reply')
-  const openCode = sel?.agent === 'OpenCode' && sel.state === 'review'
-  const codex = sel?.agent === 'Codex Desktop' && sel.state === 'review'
-  bar.hidden = !openCode && !codex
-  bar.classList.toggle('handoff', codex)
-  bar.replaceChildren()
-  const single = openCode && sel.questions?.length === 1 && sel.questions[0].form
-  const rtl = /^[^\p{L}]*[\u0600-\u06ff]/u.test(question(sel) || '')
-  const key = single && JSON.stringify([sel.id, sel.questions[0]])
-  for (const id of replies.keys()) {
-    if (!rows.some(r => r.questions?.some(q => q.form && JSON.stringify([r.id, q]) === id)))
-      replies.delete(id)
+function drawField(q, box) {
+  const prompt = node('div', q.text, 'prompt')
+  prompt.dir = 'auto'
+  box.append(prompt)
+  if (q.description && q.description !== q.text) {
+    const detail = node('div', q.description, q.permission ? 'hint resource' : 'hint')
+    detail.dir = q.permission ? 'ltr' : 'auto'
+    box.append(detail)
   }
-  const state = replies.get(key) || { index: -1, status: '' }
+  if (q.multiple) box.append(node('div', 'Select multiple · min ' + q.multiple[0] + ' · max ' + Math.min(q.multiple[1], q.options.length), 'hint'))
+}
+function groups(row) {
+  const result = []
+  for (const q of row.questions || []) {
+    const last = result.at(-1)
+    if (q.form && last?.[0].form === q.form) last.push(q)
+    else result.push([q])
+  }
+  return result
+}
+function drawQuestion(sel, fields, box, controls, openCode) {
+  const q = fields[0]
+  const request = openCode && (q.permission || q.form)
+  const rtl = /^[^\p{L}]*[\u0600-\u06ff]/u.test(q.text)
+  const key = JSON.stringify([sel.id, fields])
+  const state = replies.get(key) || { picks: fields.map(() => []), status: '' }
   const lock = () => state.status === 'sending' || state.status === 'sent'
   const choices = []
   const send = node('button', '', 'send')
+  send.dir = rtl ? 'rtl' : 'ltr'
   const sync = () => {
-    choices.forEach((item, index) => {
-      item.setAttribute('aria-pressed', String(index === state.index))
+    choices.forEach(({item, field, index}) => {
+      item.setAttribute('aria-pressed', String(state.picks[field].includes(index)))
       item.disabled = lock()
     })
-    send.disabled = lock() || state.index < 0
+    const incomplete = fields.some((f,i) => state.picks[i].length < (f.multiple?.[0] ?? 1))
+    send.disabled = lock() || incomplete || state.status === 'error'
+    const action = q.permission
+      ? ['Confirm allow once', 'Confirm denial'][state.picks[0][0]] || 'Choose decision'
+      : 'Send answer'
     send.textContent = rtl
       ? ({sending: 'در حال ارسال…', sent: 'ارسال شد ✓', error: 'در OpenCode بررسی کن'}[state.status] || 'ارسال پاسخ')
-      : ({sending: 'Sending…', sent: 'Sent ✓', error: 'Check OpenCode'}[state.status] || 'Send answer')
-    if (state.status === 'error') send.disabled = true
+      : ({sending: 'Sending…', sent: 'Sent ✓', error: 'Check OpenCode'}[state.status] || action)
   }
-  if (question(sel)) {
-    if (!openCode && !codex) box.append(node('div', 'Answer in ' + sel.agent, 'reply-note'))
-    for (const q of sel.questions) {
-      const prompt = node('div', q.text, 'prompt')
-      prompt.dir = 'auto'
-      box.append(prompt)
-      if (q.description && q.description !== q.text) {
-        const detail = node('div', q.description, 'hint')
-        detail.dir = 'auto'
-        box.append(detail)
-      }
-      for (const [index, option] of (q.options || []).entries()) {
-        const item = node(single ? 'button' : 'div', option, 'choice')
-        item.dir = 'auto'
-        if (q.hints?.[index]) item.title = q.hints[index]
-        if (single) {
-          choices.push(item)
-          item.onclick = () => {
-            if (lock()) return
-            state.index = index
-            state.status = ''
-            replies.set(key, state)
-            sync()
-          }
+  fields.forEach((field, i) => {
+    drawField(field, box)
+    for (const [index, option] of (field.options || []).entries()) {
+      const item = node(request ? 'button' : 'div', option, 'choice')
+      item.dir = 'auto'
+      if (field.hints?.[index]) item.title = field.hints[index]
+      if (request) {
+        choices.push({item, field: i, index})
+        if (field.multiple) item.classList.toggle('multiple', true)
+        item.onclick = () => {
+          if (lock()) return
+          const picked = state.picks[i]
+          if (!field.multiple) state.picks[i] = [index]
+          else if (picked.includes(index)) state.picks[i] = picked.filter(n => n !== index)
+          else if (picked.length < field.multiple[1]) picked.push(index)
+          state.status = ''
+          replies.set(key, state)
+          sync()
         }
-        box.append(item)
+      }
+      box.append(item)
+    }
+  })
+  if (!request) return
+  sync()
+  send.onclick = async () => {
+    if (send.disabled || lock() || current()?.id !== sel.id ||
+        !groups(current()).some(group => JSON.stringify([sel.id, group]) === key)) return
+    state.status = 'sending'
+    sync()
+    try {
+      const args = { session: sel.id, form: request, index: state.picks[0][0] ?? 0 }
+      if (fields.length > 1 || q.multiple) args.picks = state.picks
+      if (q.permission) {
+        args.permission = true
+        args.display = [q.text, q.description]
+      }
+      await invoke('reply_choice', args)
+      state.status = 'sent'
+    } catch {
+      state.status = 'error'
+    }
+    sync()
+    if (expanded && current()?.id === sel.id && !busy) await refresh()
+  }
+  controls.append(send)
+}
+function drawReply(sel, box) {
+  const bar = $('reply')
+  const review = sel?.state === 'review'
+  const openCode = review && sel.agent === 'OpenCode'
+  const codex = review && sel.agent === 'Codex Desktop'
+  const claude = review && sel.agent === 'Claude Code'
+  bar.hidden = !openCode && !codex && !claude
+  bar.classList.toggle('handoff', codex || claude)
+  bar.replaceChildren()
+  const rtl = /^[^\p{L}]*[\u0600-\u06ff]/u.test(question(sel) || '')
+  for (const id of replies.keys()) {
+    if (!rows.some(r => groups(r).some(group => JSON.stringify([r.id, group]) === id)))
+      replies.delete(id)
+  }
+  if (openCode || claude) {
+    const app = claude ? 'Claude' : 'OpenCode'
+    const launch = node('button', (rtl ? 'رفتن به ' : '') + app + ' ↗', 'launch')
+    launch.dir = rtl ? 'rtl' : 'ltr'
+    launch.title = 'Bring the ' + app + ' window to the front'
+    launch.onclick = async () => {
+      if (launch.disabled || busy || current()?.id !== sel.id) return
+      launch.disabled = true
+      try {
+        // Finish the topmost widget resize before transferring foreground focus.
+        await toggle(true)
+        await invoke(claude ? 'show_claude' : 'show_opencode')
+      } catch {
+        if (!expanded && !busy) {
+          selected = sel.id
+          await toggle()
+        }
+        if (current()?.id === sel.id && bar.children[0])
+          bar.children[0].textContent = 'Retry ' + app + ' ↗'
       }
     }
+    bar.append(launch)
+  }
+  if (question(sel)) {
+    if (bar.hidden) box.append(node('div', 'Answer in ' + sel.agent, 'reply-note'))
+    const forms = groups(sel)
+    for (const fields of forms)
+      drawQuestion(sel, fields, box, forms.length > 1 ? box : bar, openCode)
   }
   if (codex) {
     const label = question(sel)
@@ -358,35 +434,6 @@ function drawReply(sel, box) {
     bar.append(jump)
     return
   }
-  if (!openCode) return
-  const launch = node('button', rtl ? 'رفتن به OpenCode ↗' : 'OpenCode ↗', 'launch')
-  launch.dir = send.dir = rtl ? 'rtl' : 'ltr'
-  launch.title = 'Bring the OpenCode window to the front'
-  launch.onclick = async () => {
-    try {
-      await invoke('show_opencode')
-      if (expanded && current()?.id === sel.id) await toggle(true)
-    } catch {
-      launch.textContent = 'Window unavailable'
-    }
-  }
-  bar.append(launch)
-  if (!single) return
-  sync()
-  send.onclick = async () => {
-    if (send.disabled || lock() || current()?.id !== sel.id) return
-    state.status = 'sending'
-    sync()
-    try {
-      await invoke('reply_choice', { session: sel.id, form: single, index: state.index })
-      state.status = 'sent'
-    } catch {
-      state.status = 'error'
-    }
-    sync()
-    if (expanded && current()?.id === sel.id && !busy) await refresh()
-  }
-  bar.append(send)
 }
 function draw() {
   if (!expanded) return drawStack()

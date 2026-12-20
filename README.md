@@ -1,10 +1,10 @@
 # Perch
 
-## Standalone Windows widget · 0.4.1
+## Standalone Windows widget · 0.4.2
 
 Run **dist/Perch.exe** or [build it from source](desktop/README.md). Click the slim strip at the top of the screen to see agent sessions. Use **Collapse** for compact rows or **Icons** for status rings alone. Drag a logo to dock. Use the tray menu to reset, hide or quit.
 
-This Rust and Tauri 2 build monitors Codex (including local Codex sessions inside ChatGPT Desktop), Claude Code, OpenCode and visible ChatGPT windows. ChatGPT status depends on accessible controls. See [source coverage and limits](desktop/README.md). For supported OpenCode forms, choose an option and click Send answer to submit it. Permission decisions stay in the source app.
+This Rust and Tauri 2 build monitors Codex (including local Codex sessions inside ChatGPT Desktop), Claude Code, OpenCode and visible ChatGPT windows. ChatGPT status depends on accessible controls. See [source coverage and limits](desktop/README.md). For supported OpenCode forms, choose an option and click Send answer to submit it. OpenCode permissions support one-time approval or denial after confirmation. Other permission decisions stay in the source app.
 
 ## Previous OpenCode plugin · 0.2.1
 

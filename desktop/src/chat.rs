@@ -32,6 +32,7 @@ unsafe extern "system" fn collect(hwnd: HWND, param: LPARAM) -> BOOL {
                 let p = String::from_utf16_lossy(&path[..n as usize]).to_ascii_lowercase();
                 let app = match p.rsplit('\\').next().unwrap_or("") {
                     "opencode-desktop.exe" => "OpenCode",
+                    "claude.exe" | "claude-3p.exe" => "Claude Code",
                     "chatgpt.exe" => "ChatGPT Desktop",
                     "chrome.exe" | "msedge.exe" | "firefox.exe" | "brave.exe" => "ChatGPT Web",
                     _ => return BOOL(1),
@@ -45,23 +46,63 @@ unsafe extern "system" fn collect(hwnd: HWND, param: LPARAM) -> BOOL {
 
 #[tauri::command]
 pub fn show_opencode() -> Result<(), String> {
+    focus_app("OpenCode")
+}
+#[tauri::command]
+pub fn show_claude() -> Result<(), String> {
+    focus_app("Claude Code")
+}
+
+fn focus_app(target: &str) -> Result<(), String> {
     unsafe {
         let mut handles: Vec<(HWND, &'static str)> = vec![];
         EnumWindows(Some(collect), LPARAM(&mut handles as *mut _ as isize))
             .map_err(|_| "Window unavailable")?;
-        for (hwnd, app) in handles {
-            if app != "OpenCode" || GetWindowTextLengthW(hwnd) == 0 {
-                continue;
-            }
+        let mut windows = handles
+            .into_iter()
+            .filter(|(_, app)| *app == target)
+            .map(|(h, _)| h)
+            .collect::<Vec<_>>();
+        windows.sort_by_key(|&hwnd| {
+            let mut rect = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut rect);
+            std::cmp::Reverse((
+                GetWindow(hwnd, GW_OWNER).is_err(),
+                GetWindowTextLengthW(hwnd) > 0,
+                i64::from(rect.right - rect.left) * i64::from(rect.bottom - rect.top),
+            ))
+        });
+        for hwnd in windows {
             if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
             }
-            if SetForegroundWindow(hwnd).as_bool() || GetForegroundWindow() == hwnd {
+            let _ = BringWindowToTop(hwnd);
+            let _ = SetForegroundWindow(hwnd);
+            if GetForegroundWindow() == hwnd {
+                return Ok(());
+            }
+            // WebView hosts may activate their child control before their frame.
+            if let Ok(u) =
+                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            {
+                if let Ok(root) = u.ElementFromHandle(hwnd) {
+                    let _ = root.SetFocus();
+                }
+            }
+            if GetForegroundWindow() == hwnd {
                 return Ok(());
             }
         }
     }
-    Err("OpenCode window unavailable".into())
+    Err(format!("{target} window unavailable"))
+}
+
+#[test]
+#[ignore]
+fn live_focus() {
+    if std::env::var_os("PERCH_TEST_FOCUS").is_some() {
+        show_opencode().unwrap();
+    }
 }
 
 unsafe fn inspect(
@@ -174,7 +215,7 @@ pub fn watch(mut publish: impl FnMut(Vec<Row>) -> bool) {
             let _ = EnumWindows(Some(collect), LPARAM(&mut handles as *mut _ as isize));
             let mut rows = vec![];
             for (h, app) in handles {
-                if app == "OpenCode" {
+                if matches!(app, "OpenCode" | "Claude Code") {
                     continue;
                 }
                 let mut id = format!("chat-{:p}", h.0);

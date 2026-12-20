@@ -128,17 +128,34 @@ async fn reply_choice(
     h: tauri::State<'_, Hub>,
     session: String,
     form: String,
+    permission: Option<bool>,
+    display: Option<[String; 2]>,
+    picks: Option<Vec<Vec<usize>>>,
     index: usize,
 ) -> Result<(), String> {
+    let permission = permission.unwrap_or(false);
     let source = h.lock().unwrap()[1]
         .iter()
         .find(|r| r.id == session && r.state == "review")
-        .and_then(|r| r.questions.iter().find(|q| q.form.as_ref() == Some(&form)))
+        .and_then(|r| {
+            r.questions.iter().find(|q| {
+                if permission {
+                    q.permission.as_ref() == Some(&form)
+                        && display.as_ref().is_some_and(|[title, detail]| {
+                            title == &q.text && detail == &q.description
+                        })
+                } else {
+                    q.form.as_ref() == Some(&form)
+                }
+            })
+        })
         .and_then(|q| q.source.clone())
         .ok_or("Question expired")?;
-    tauri::async_runtime::spawn_blocking(move || feeds::submit_choice(&session, &source, index))
-        .await
-        .map_err(|_| "Reply failed")?
+    tauri::async_runtime::spawn_blocking(move || {
+        feeds::submit_choice(&session, &source, index, permission, picks)
+    })
+    .await
+    .map_err(|_| "Reply failed")?
 }
 fn toggle(a: &tauri::AppHandle) {
     if let Some(w) = a.get_webview_window("main") {
@@ -147,6 +164,35 @@ fn toggle(a: &tauri::AppHandle) {
         } else {
             let _ = w.show();
         }
+    }
+}
+// Require a second missing sample before dropping a pending review on a
+// partial scan. Explicit terminal states and newer turns take effect at once.
+#[derive(Default)]
+struct Reviews {
+    missing: std::collections::HashSet<String>,
+}
+impl Reviews {
+    fn reconcile(&mut self, previous: &[Row], next: &mut Vec<Row>) {
+        let mut missing = std::collections::HashSet::new();
+        for old in previous.iter().filter(|r| r.state == "review") {
+            if self.missing.contains(&old.id) {
+                continue;
+            }
+            if let Some(row) = next.iter_mut().find(|r| r.id == old.id) {
+                if row.state == "review"
+                    || !matches!(row.state.as_str(), "quiet" | "running")
+                    || row.start > old.start
+                {
+                    continue;
+                }
+                *row = old.clone();
+            } else {
+                next.push(old.clone());
+            }
+            missing.insert(old.id.clone());
+        }
+        self.missing = missing;
     }
 }
 fn main() {
@@ -165,6 +211,7 @@ fn main() {
             snapshot,
             reply_choice,
             chat::show_opencode,
+            chat::show_claude,
             show_codex,
             dock::layout,
             dock::drag
@@ -217,18 +264,25 @@ fn main() {
             let h = hub.clone();
             thread::spawn(move || {
                 let mut logs = feeds::Sessions::default();
+                let mut reviews = Reviews::default();
                 loop {
-                    let rows = logs.scan();
+                    let mut rows = logs.scan();
+                    reviews.reconcile(&h.lock().unwrap()[0], &mut rows);
                     h.lock().unwrap()[0] = rows;
                     thread::sleep(Duration::from_secs(2));
                 }
             });
             let h = hub.clone();
-            thread::spawn(move || loop {
-                let rows = feeds::opencode();
-                let wait = if rows.is_empty() { 15 } else { 6 };
-                h.lock().unwrap()[1] = rows;
-                thread::sleep(Duration::from_secs(wait));
+            thread::spawn(move || {
+                let mut reviews = Reviews::default();
+                loop {
+                    let previous = h.lock().unwrap()[1].clone();
+                    let mut rows = feeds::opencode(&previous);
+                    reviews.reconcile(&previous, &mut rows);
+                    let wait = if rows.is_empty() { 10 } else { 3 };
+                    h.lock().unwrap()[1] = rows;
+                    thread::sleep(Duration::from_secs(wait));
+                }
             });
             thread::spawn(move || {
                 chat::watch(|rows| {
@@ -248,7 +302,19 @@ fn local_sources() {
     for r in &rows {
         println!("{} {}", r.agent, r.state)
     }
-    println!("OpenCode rows {}", feeds::opencode().len());
+    let open = feeds::opencode(&[]);
+    println!(
+        "OpenCode rows {}, pending forms {}, pending permissions {}",
+        open.len(),
+        open.iter()
+            .flat_map(|r| &r.questions)
+            .filter(|q| q.form.is_some())
+            .count(),
+        open.iter()
+            .flat_map(|r| &r.questions)
+            .filter(|q| q.permission.is_some())
+            .count()
+    );
     assert!(rows
         .iter()
         .any(|r| r.agent == "Codex Desktop" && r.state == "running"));
@@ -275,4 +341,29 @@ fn codex_links_only_target_the_pending_desktop_thread() {
     row.agent = "Codex Desktop".into();
     row.id = "codex:../../settings".into();
     assert_eq!(codex_review_link(std::slice::from_ref(&row), &row.id), None);
+}
+
+#[test]
+fn transient_missing_samples_keep_reviews_but_not_stopped_sessions() {
+    for agent in ["OpenCode", "Claude Code", "Codex Desktop", "Codex"] {
+        let old = Row {
+            id: "s".into(),
+            agent: agent.into(),
+            state: "review".into(),
+            ..Default::default()
+        };
+        let mut reviews = Reviews::default();
+        let mut next = vec![];
+        reviews.reconcile(std::slice::from_ref(&old), &mut next);
+        assert_eq!(next.len(), 1);
+        let mut empty = vec![];
+        reviews.reconcile(&next, &mut empty);
+        assert!(empty.is_empty());
+        let mut stopped = vec![Row {
+            state: "stopped".into(),
+            ..old.clone()
+        }];
+        reviews.reconcile(&next, &mut stopped);
+        assert_eq!(stopped[0].state, "stopped");
+    }
 }

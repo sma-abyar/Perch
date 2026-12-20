@@ -6,15 +6,19 @@ pub(crate) struct Question {
     call: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) form: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    multiple: Option<[usize; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) permission: Option<String>,
     #[serde(skip)]
     pub(crate) source: Option<Value>,
     #[serde(skip_serializing_if = "String::is_empty")]
-    description: String,
+    pub(crate) description: String,
     #[serde(skip)]
     index: usize,
     #[serde(skip)]
     asynchronous: bool,
-    text: String,
+    pub(crate) text: String,
     options: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hints: Vec<String>,
@@ -57,6 +61,8 @@ fn add(list: &mut Vec<Question>, call: &str, data: &Value, asynchronous: bool) {
         list.push(Question {
             call: call.into(),
             form: None,
+            multiple: None,
+            permission: None,
             source: None,
             description: item["description"]
                 .as_str()
@@ -79,21 +85,32 @@ pub(crate) fn forms(data: &Value) -> Vec<Question> {
         if let Some(id) = item["id"].as_str() {
             let before = list.len();
             add(&mut list, id, item, false);
-            if list.len() == before + 1 && answer(item, 0).is_some() {
-                list[before].hints = item["fields"][0]["options"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|o| {
-                        o["description"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .chars()
-                            .take(500)
-                            .collect()
-                    })
-                    .collect();
-                list[before].form = Some(id.into());
+            if let Some(fields) = choice_fields(item) {
+                if list.len() - before != fields.len() {
+                    continue;
+                }
+                for (q, field) in list[before..].iter_mut().zip(fields) {
+                    if field["type"] == "boolean" {
+                        q.options = vec!["Yes".into(), "No".into()];
+                    }
+                    q.hints = field["options"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|o| {
+                            o["description"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .chars()
+                                .take(500)
+                                .collect()
+                        })
+                        .collect();
+                    if field["type"] == "multiselect" {
+                        q.multiple = Some(bounds(field));
+                    }
+                    q.form = Some(id.into());
+                }
                 list[before].source = Some(item.clone());
             }
         }
@@ -101,42 +118,138 @@ pub(crate) fn forms(data: &Value) -> Vec<Question> {
     list
 }
 
-// A choice can only answer a complete single-field form. Keep the
-// provider's option values on the Rust side, distinct from display labels.
-pub(crate) fn answer(form: &Value, index: usize) -> Option<Value> {
-    let id = form["id"].as_str()?;
-    if id.is_empty()
-        || !id
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-    {
-        return None;
-    }
-    let [field] = form["fields"].as_array()?.as_slice() else {
-        return None;
+}
+
+pub(crate) fn permission(item: &Value) -> Option<Question> {
+    let id = item["id"].as_str()?;
+    let action = item["action"].as_str()?;
+    let resources = item["resources"]
+        .as_array()?
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<Vec<_>>>()?;
+    let message = item["message"].as_str().unwrap_or_default();
+    let description = resources
+        .iter()
+        .copied()
+        .chain([message])
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let actionable = valid_id(id) && !action.trim().is_empty() && !description.trim().is_empty();
+    Some(Question {
+        call: id.to_owned(),
+        permission: actionable.then(|| id.to_owned()),
+        source: actionable.then(|| item.clone()),
+        text: format!("Allow {}?", action.replace('_', " ")),
+        description,
+        options: if actionable {
+            vec!["Allow once".into(), "Deny".into()]
+        } else {
+            vec![]
+        },
+        ..Default::default()
+    })
+}
+
+pub(crate) fn decision(item: &Value, index: usize) -> Option<Value> {
+    permission(item)?.permission?;
+    let decision = match index {
+        0 => "once",
+        1 => "reject",
+        _ => return None,
     };
-    if field["type"] != "string"
-        || field["hidden"] == true
-        || !field["when"].is_null()
-        || !form["questions"].is_null()
-    {
+    Some(serde_json::json!({"decision":decision}))
+}
+
+fn bounds(field: &Value) -> [usize; 2] {
+    [
+        field["minItems"].as_u64().unwrap_or(1) as usize,
+        field["maxItems"].as_u64().unwrap_or(40) as usize,
+    ]
+}
+
+// Send one complete answer per form. Values always come from the verified schema.
+fn choice_fields(form: &Value) -> Option<&Vec<Value>> {
+    if !valid_id(form["id"].as_str()?) || !form["questions"].is_null() {
         return None;
     }
-    let key = field["key"].as_str()?;
-    let options = field["options"].as_array()?;
-    if key.is_empty()
-        || options.len() > 40
-        || options.iter().any(|o| {
-            o["label"]
-                .as_str()
-                .is_none_or(|s| s.trim().is_empty() || s.chars().count() > 1500)
-                || !o["value"].is_string()
-        })
-    {
+    let fields = form["fields"].as_array()?;
+    if fields.is_empty() || fields.len() > 32 {
         return None;
     }
-    let value = options.get(index)?["value"].as_str()?;
-    Some(serde_json::json!({"answer":{(key):value}}))
+    let mut keys = std::collections::HashSet::new();
+    for f in fields {
+        let key = f["key"].as_str()?;
+        if key.is_empty() || !keys.insert(key) || f["hidden"] == true || !f["when"].is_null() {
+            return None;
+        }
+        if f["type"] == "boolean" {
+            continue;
+        }
+        if !matches!(f["type"].as_str(), Some("string" | "multiselect")) {
+            return None;
+        }
+        let options = f["options"].as_array()?;
+        let [min, max] = bounds(f);
+        if min > options.len()
+            || max < min
+            || options.is_empty()
+            || options.len() > 40
+            || options.iter().any(|o| {
+                o["label"]
+                    .as_str()
+                    .is_none_or(|s| s.trim().is_empty() || s.chars().count() > 1500)
+                    || !o["value"].is_string()
+            })
+        {
+            return None;
+        }
+    }
+    Some(fields)
+}
+
+pub(crate) fn answers(form: &Value, picks: &[Vec<usize>]) -> Option<Value> {
+    let fields = choice_fields(form)?;
+    if fields.len() != picks.len() {
+        return None;
+    }
+    let mut answer = serde_json::Map::new();
+    for (field, indices) in fields.iter().zip(picks) {
+        let key = field["key"].as_str()?;
+        let value = match field["type"].as_str()? {
+            "boolean" => match indices.as_slice() {
+                [0] => Value::Bool(true),
+                [1] => Value::Bool(false),
+                _ => return None,
+            },
+            "string" if indices.len() == 1 => {
+                Value::String(field["options"][indices[0]]["value"].as_str()?.to_string())
+            }
+            "multiselect" => {
+                let [min, max] = bounds(field);
+                let mut seen = std::collections::HashSet::new();
+                if !(min..=max).contains(&indices.len()) || !indices.iter().all(|i| seen.insert(i))
+                {
+                    return None;
+                }
+                Value::Array(
+                    indices
+                        .iter()
+                        .map(|&i| field["options"][i].get("value").cloned())
+                        .collect::<Option<Vec<_>>>()?,
+                )
+            }
+            _ => return None,
+        };
+        answer.insert(key.into(), value);
+    }
+    Some(serde_json::json!({"answer":answer}))
 }
 
 fn finish(list: &mut Vec<Question>, id: &Value, receipt: bool) {
@@ -192,6 +305,45 @@ pub(crate) fn observe(list: &mut Vec<Question>, v: &Value, claude: bool) {
     match (v["type"].as_str(), p["type"].as_str()) {
         (Some("event_msg"), Some("turn_aborted" | "task_complete" | "task_started")) => {
             list.clear()
+        }
+        (Some("event_msg"), Some("exec_approval_request" | "apply_patch_approval_request")) => {
+            let id = p["call_id"]
+                .as_str()
+                .or_else(|| p["approval_id"].as_str())
+                .unwrap_or("approval");
+            if !list.iter().any(|q| q.call == id) {
+                let text = if p["type"] == "exec_approval_request" {
+                    "Review command in Codex"
+                } else {
+                    "Review file changes in Codex"
+                };
+                list.push(Question {
+                    call: id.into(),
+                    text: text.into(),
+                    description: p["reason"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(1500)
+                        .collect(),
+                    ..Default::default()
+                });
+            }
+        }
+        (
+            Some("event_msg"),
+            Some(
+                "exec_command_begin"
+                | "exec_command_end"
+                | "patch_apply_begin"
+                | "patch_apply_end"
+                | "exec_approval_response"
+                | "apply_patch_approval_response",
+            ),
+        ) => {
+            finish(list, &p["call_id"], false);
+            finish(list, &p["approval_id"], false);
+            list.retain(|q| q.call != "approval");
         }
         (Some("event_msg"), Some("request_user_input")) => {
             add(list, p["call_id"].as_str().unwrap_or("request"), p, false)
@@ -302,18 +454,67 @@ mod tests {
         assert_eq!(q[0].form.as_deref(), Some("frm_x"));
         assert!(!serde_json::to_string(&q).unwrap().contains("yes_value"));
         assert_eq!(
-            answer(&form, 1),
+            answers(&form, &[vec![1]]),
             Some(json!({"answer":{"pick":"no_value"}}))
         );
-        assert!(answer(&form, 2).is_none());
+        assert!(answers(&form, &[vec![2]]).is_none());
         form["fields"][0]["type"] = json!("multiselect");
-        assert!(answer(&form, 0).is_none());
+        assert_eq!(
+            answers(&form, &[vec![0, 1]]),
+            Some(json!({"answer":{"pick":["yes_value","no_value"]}}))
+        );
         form["fields"][0]["type"] = json!("string");
         form["fields"]
             .as_array_mut()
             .unwrap()
             .push(json!({"type":"string","key":"other"}));
-        assert!(answer(&form, 0).is_none());
+        assert!(answers(&form, &[vec![0]]).is_none());
+    }
+    #[test]
+    fn opencode_permission_decisions_are_single_use() {
+        for action in ["external_directory", "bash", "edit", "other_tool"] {
+            let item = json!({"action":action,"id":"perm_1","sessionID":"ses_test","resources":["example"],"metadata":{"input":{"secret":"never show"}}});
+            let q = permission(&item).unwrap();
+            assert_eq!(q.options, ["Allow once", "Deny"]);
+            assert_eq!(q.description, "example");
+            assert!(!serde_json::to_string(&q).unwrap().contains("never show"));
+            assert_eq!(decision(&item, 0), Some(json!({"decision":"once"})));
+            assert_eq!(decision(&item, 1), Some(json!({"decision":"reject"})));
+            assert!(decision(&item, 2).is_none());
+        }
+        assert!(decision(&json!({"action":"write","id":"x","resources":[]}), 0).is_none());
+    }
+    #[test]
+    fn grouped_choices_require_every_field_and_valid_indices() {
+        let form = json!({"id":"frm_abc","fields":[{"key":"proceed","type":"boolean"},{"key":"targets","type":"multiselect","minItems":1,"maxItems":2,"options":[{"label":"A","value":"a"},{"label":"B","value":"b"}]}]});
+        assert_eq!(
+            answers(&form, &[vec![1], vec![0, 1]]),
+            Some(json!({"answer":{"proceed":false,"targets":["a","b"]}}))
+        );
+        for bad in [vec![], vec![1, 1], vec![7]] {
+            assert!(answers(&form, &[vec![0], bad]).is_none());
+        }
+        assert!(answers(&form, &[vec![0]]).is_none());
+        let q = forms(&json!({"data":[form]}));
+        assert_eq!(q.len(), 2);
+        assert_eq!(q[0].options, ["Yes", "No"]);
+        assert_eq!(q[1].multiple, Some([1, 2]));
+    }
+    #[test]
+    fn codex_approval_waits_for_matching_tool() {
+        let mut list = vec![];
+        for (kind, id, remaining) in [
+            ("exec_approval_request", "a", 1),
+            ("exec_command_begin", "b", 1),
+            ("exec_command_begin", "a", 0),
+        ] {
+            observe(
+                &mut list,
+                &json!({"type":"event_msg","payload":{"type":kind,"call_id":id}}),
+                false,
+            );
+            assert_eq!(list.len(), remaining);
+        }
     }
     #[test]
     fn opencode_fields() {

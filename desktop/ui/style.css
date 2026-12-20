@@ -617,3 +617,18 @@ button.choice[aria-pressed="true"]::before {
   color: #87aff6;
   margin-inline-end: 7px;
 }
+
+#rows .send {
+  margin: 6px 8px 12px auto;
+  border-radius: 8px;
+  padding: 6px 12px;
+}
+.resource {
+  white-space: pre-wrap;
+  unicode-bidi: isolate;
+  font-family: Consolas, Vazirmatn, monospace;
+  font-size: 11.5px;
+  color: #d8d8df;
+}
+
+button.choice.multiple::before { border-radius: 3px; }

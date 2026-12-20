@@ -610,7 +610,11 @@ impl Sessions {
                 claude: c,
                 ..Default::default()
             });
-            if log.refresh(&path).is_err() || log.internal {
+            if (log.refresh(&path).is_err()
+                && log.row.questions.is_empty()
+                && log.row.state != "review")
+                || log.internal
+            {
                 continue;
             }
             let mut r = log.row.clone();
@@ -646,7 +650,7 @@ impl Sessions {
                 r.state = "review".into()
             }
             let age = now_ms - r.at;
-            if age > 7200000 && !(r.state == "limited" && age <= 86400000) {
+            if r.state != "review" && age > 7200000 && !(r.state == "limited" && age <= 86400000) {
                 continue;
             }
             if r.state == "running" && age > 900000 {
@@ -689,11 +693,25 @@ fn opencode_stopped(outcome: &Value, start: i64, end: i64) -> bool {
             Some("interrupted" | "cancelled" | "canceled")
         )
 }
-pub(crate) fn submit_choice(session: &str, form: &Value, index: usize) -> Result<(), String> {
-    let payload = crate::questions::answer(form, index).ok_or("Unsupported option")?;
+pub(crate) fn submit_choice(
+    session: &str,
+    form: &Value,
+    index: usize,
+    permission: bool,
+    picks: Option<Vec<Vec<usize>>>,
+) -> Result<(), String> {
+    let (kind, payload) = if permission {
+        ("permission", crate::questions::decision(form, index))
+    } else {
+        (
+            "form",
+            crate::questions::answers(form, &picks.unwrap_or_else(|| vec![vec![index]])),
+        )
+    };
+    let payload = payload.ok_or("Unsupported option")?;
     let id = form["id"].as_str().ok_or("Missing form")?;
     let exe = opencode_cli();
-    let route = format!("/api/session/{session}/form");
+    let route = format!("/api/session/{session}/{kind}");
     let live = api(&exe, &route).ok_or("Cannot verify form")?;
     if form["sessionID"] != session
         || !live["data"]
@@ -772,18 +790,59 @@ pub fn go_usage() -> Option<Vec<crate::Quota>> {
     ))
 }
 
-pub fn opencode() -> Vec<Row> {
+fn pending(
+    exe: &Path,
+    dir: &str,
+    id: &str,
+    kind: &str,
+    cache: &mut HashMap<(String, String), Option<Value>>,
+) -> Option<Vec<Value>> {
+    let scoped = cache.entry((dir.into(), kind.into())).or_insert_with(|| {
+        if dir.is_empty() {
+            return None;
+        }
+        let encoded: String = dir.bytes().map(|b| format!("%{b:02X}")).collect();
+        let route = if kind == "permission" {
+            "permission/request"
+        } else {
+            "form"
+        };
+        api(exe, &format!("/api/{route}?location[directory]={encoded}"))
+            .filter(|v| v["data"].is_array())
+    });
+    let fallback;
+    let raw = if let Some(data) = scoped {
+        data
+    } else {
+        fallback = api(exe, &format!("/api/session/{id}/{kind}"))?;
+        &fallback
+    };
+    Some(
+        raw["data"]
+            .as_array()?
+            .iter()
+            .filter(|item| item["sessionID"] == id)
+            .cloned()
+            .collect(),
+    )
+}
+
+pub fn opencode(previous: &[Row]) -> Vec<Row> {
     let exe = opencode_cli();
     if !exe.is_file() {
         return vec![];
     }
     let mut rows = vec![];
     let mut seen = std::collections::HashSet::new();
-    let mut location_forms = HashMap::<String, Option<Value>>::new();
+    let mut requests = HashMap::new();
     let mut cursors = std::collections::HashSet::new();
     let base = "/api/session?limit=50&order=desc&archived=false";
     let mut route = base.to_string();
-    while let Some(data) = api(&exe, &route) {
+    loop {
+        let Some(data) = api(&exe, &route).filter(|v| v["data"].is_array()) else {
+            // A timeout is not evidence that any session ended.
+            return previous.to_vec();
+        };
         let mut recent = false;
         for v in data["data"].as_array().into_iter().flatten() {
             if v["time"]["updated"]
@@ -809,37 +868,34 @@ pub fn opencode() -> Vec<Row> {
             let at = start
                 .max(end)
                 .max(time["updated"].as_i64().unwrap_or_default());
-            if Utc::now().timestamp_millis() - at > 7200000 && start <= end {
+            let old = previous.iter().find(|r| r.id == id && r.state == "review");
+            if Utc::now().timestamp_millis() - at > 7200000 && start <= end && old.is_none() {
                 continue;
             }
             recent = true;
-            // A form can suspend a run and clear busy. Query once per directory,
-            // including child sessions, and match the actual owner by session ID.
             let dir = v["location"]["directory"].as_str().unwrap_or_default();
-            let location = location_forms.entry(dir.to_string()).or_insert_with(|| {
-                if dir.is_empty() {
-                    return None;
-                }
-                let encoded: String = dir.bytes().map(|b| format!("%{b:02X}")).collect();
-                api(&exe, &format!("/api/form?location[directory]={encoded}"))
-                    .filter(|f| f["data"].is_array())
-            });
             let stopped = opencode_stopped(&v["outcome"], start, end);
-            let questions = if stopped {
-                vec![]
-            } else if let Some(f) = location {
-                let forms: Vec<_> = f["data"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter(|item| item["sessionID"] == id)
-                    .collect();
-                crate::questions::forms(&serde_json::json!({"data":forms}))
-            } else {
-                api(&exe, &format!("/api/session/{id}/form"))
-                    .map(|f| crate::questions::forms(&f))
-                    .unwrap_or_default()
-            };
+            let mut questions = vec![];
+            if !stopped {
+                for kind in ["permission", "form"] {
+                    if let Some(items) = pending(&exe, dir, id, kind, &mut requests) {
+                        if kind == "permission" {
+                            questions.extend(items.iter().filter_map(crate::questions::permission));
+                        } else {
+                            questions.extend(crate::questions::forms(
+                                &serde_json::json!({"data":items}),
+                            ));
+                        }
+                    } else if let Some(old) = old {
+                        questions.extend(
+                            old.questions
+                                .iter()
+                                .filter(|q| q.permission.is_some() == (kind == "permission"))
+                                .cloned(),
+                        );
+                    }
+                }
+            }
             if !v["parentID"].is_null() && questions.is_empty() {
                 continue;
             }
@@ -848,13 +904,7 @@ pub fn opencode() -> Vec<Row> {
             } else if !questions.is_empty() {
                 "review"
             } else if start > end {
-                if api(&exe, &format!("/api/session/{id}/permission"))
-                    .is_some_and(|a| a["data"].as_array().is_some_and(|x| !x.is_empty()))
-                {
-                    "review"
-                } else {
-                    "running"
-                }
+                "running"
             } else {
                 match v["outcome"].as_str() {
                     Some("succeeded") => "done",
