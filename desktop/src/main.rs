@@ -50,13 +50,14 @@ type Hub = Arc<Mutex<[Vec<Row>; 3]>>;
 fn hide(window: tauri::WebviewWindow) {
     let _ = window.hide();
 }
+type GoUsage = Arc<Mutex<Vec<Quota>>>;
 #[derive(serde::Serialize)]
 struct Snapshot {
     rows: Vec<Row>,
     go: Vec<Quota>,
 }
 #[tauri::command]
-fn snapshot(h: tauri::State<Hub>) -> Snapshot {
+fn snapshot(h: tauri::State<Hub>, usage: tauri::State<GoUsage>) -> Snapshot {
     let mut rows: Vec<Row> = h.lock().unwrap().iter().flatten().cloned().collect();
     rows.sort_by_key(|r| {
         (
@@ -75,7 +76,10 @@ fn snapshot(h: tauri::State<Hub>) -> Snapshot {
             }),
         )
     });
-    Snapshot { rows, go: vec![] }
+    Snapshot {
+        rows,
+        go: usage.lock().unwrap().clone(),
+    }
 }
 fn toggle(a: &tauri::AppHandle) {
     if let Some(w) = a.get_webview_window("main") {
@@ -88,6 +92,7 @@ fn toggle(a: &tauri::AppHandle) {
 }
 fn main() {
     let hub = Hub::default();
+    let usage = GoUsage::default();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|a, _, _| {
             if let Some(w) = a.get_webview_window("main") {
@@ -95,6 +100,7 @@ fn main() {
             }
         }))
         .manage(hub.clone())
+        .manage(usage.clone())
         .invoke_handler(tauri::generate_handler![
             hide,
             snapshot,
@@ -136,6 +142,16 @@ fn main() {
                     _ => (),
                 })
                 .build(app)?;
+            // Keep account refreshes independent of session polling and the UI.
+            thread::spawn(move || loop {
+                if let Some(readings) = feeds::go_usage() {
+                    *usage.lock().unwrap() = readings;
+                } else {
+                    let now = chrono::Utc::now().timestamp_millis();
+                    usage.lock().unwrap().retain(|q| now - q.observed < 300_000);
+                }
+                thread::sleep(Duration::from_secs(60));
+            });
             let h = hub.clone();
             thread::spawn(move || {
                 let mut logs = feeds::Sessions::default();

@@ -154,6 +154,19 @@ function drawUsage(sel) {
     }
   }
 }
+// Keep arrivals through expanded mode, where the compact DOM is hidden.
+const arrivals = new Set()
+function trackArrivals(next) {
+  const live = new Map(rows.filter(isLive).map((r) => [r.id, r]))
+  const pending = new Set()
+  for (const r of next.filter(isLive)) {
+    const prev = live.get(r.id)
+    if (!prev || (r.start && prev.start && r.start !== prev.start) || arrivals.has(r.id))
+      pending.add(r.id)
+  }
+  arrivals.clear()
+  pending.forEach((id) => arrivals.add(id))
+}
 function drawStack() {
   const active = rows.filter(isLive)
   const items = active.length
@@ -165,11 +178,16 @@ function drawStack() {
   for (const [index, r] of items.entries()) {
     let btn = old.get(r.id)
     old.delete(r.id)
+    const arriving = arrivals.delete(r.id)
+    if (btn && arriving && !reduce.matches) {
+      btn.remove()
+      btn = null
+    }
     if (!btn) {
       btn = node('button', '', 'tile')
       btn.dataset.session = r.id
       const ring = node('span', '', 'ring')
-      if (r.id !== 'idle' && !reduce.matches && !expanded) {
+      if (r.id !== 'idle' && !reduce.matches && (arriving || !expanded)) {
         ring.className += ' arriving'
         ring.onanimationend = (event) => {
           if (event.target === ring) ring.className = 'ring'
@@ -607,6 +625,7 @@ async function poll() {
   if (busy) return
   go = usage
   if (JSON.stringify(rows) !== JSON.stringify(next)) {
+    trackArrivals(next)
     rows = next
     await refresh(current() ? selected : '')
   } else {

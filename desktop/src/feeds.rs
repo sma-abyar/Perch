@@ -690,6 +690,42 @@ fn opencode_cli() -> PathBuf {
         .join("Programs/ai.opencode.desktop/opencode-cli.exe")
 }
 
+fn go_windows(data: &Value, observed: i64) -> Vec<crate::Quota> {
+    [("rolling", 300), ("weekly", 10080)]
+        .into_iter()
+        .filter_map(|(key, minutes)| {
+            let meter = &data["go"][key];
+            let used = meter["percent"].as_f64()?;
+            let reset = meter["resetsAt"].as_i64()?;
+            if !(0.0..=100.0).contains(&used) || reset <= observed {
+                return None;
+            }
+            Some(crate::Quota {
+                minutes,
+                left: if meter["limited"] == true {
+                    0.0
+                } else {
+                    100.0 - used
+                },
+                reset: reset / 1000,
+                observed,
+            })
+        })
+        .collect()
+}
+
+pub fn go_usage() -> Option<Vec<crate::Quota>> {
+    let exe = opencode_cli();
+    if !exe.is_file() {
+        return Some(vec![]);
+    }
+    let result = api(&exe, "/api/experimental/usage/limits")?;
+    Some(go_windows(
+        result.get("data")?,
+        Utc::now().timestamp_millis(),
+    ))
+}
+
 pub fn opencode() -> Vec<Row> {
     let exe = opencode_cli();
     if !exe.is_file() {
@@ -821,6 +857,33 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    #[ignore]
+    fn live_go_limits() {
+        let readings = go_usage().expect("OpenCode usage API");
+        assert!(readings.iter().any(|q| q.minutes == 10080));
+        for q in readings {
+            assert!(q.reset * 1000 > q.observed);
+            println!("Go {} min: {}% remaining", q.minutes, q.left);
+        }
+    }
+    #[test]
+    fn go_usage_converts_milliseconds_and_omits_missing_or_expired_windows() {
+        let mut data = json!({"go":{"rolling":{"percent":0,"resetsAt":30000},"weekly":{"percent":32,"resetsAt":40000},"monthly":{"percent":25,"resetsAt":50000}}});
+        let both = go_windows(&data, 10000);
+        assert_eq!(both.len(), 2);
+        assert_eq!(
+            (both[0].minutes, both[0].left, both[0].reset),
+            (300, 100., 30)
+        );
+        let weekly = go_windows(&data, 30000);
+        assert_eq!(weekly.len(), 1);
+        assert_eq!((weekly[0].minutes, weekly[0].left), (10080, 68.));
+        data["go"]["rolling"] = Value::Null;
+        assert_eq!(go_windows(&data, 10000).len(), 1);
+        assert!(go_windows(&data, 40000).is_empty());
+        assert!(go_windows(&Value::Null, 0).is_empty());
+    }
     #[test]
     #[ignore]
     fn replay_desktop_stop() {

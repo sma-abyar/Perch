@@ -238,3 +238,45 @@ test('stopping one agent removes only its live icon and freezes its label', asyn
   ids.back.onclick()
   assert.equal(ids.rows.children.length, 1)
 })
+
+test('each provider resumes in the same compact slot with one fresh landing', async () => {
+  for (const agent of ['Codex Desktop', 'Codex', 'OpenCode', 'Claude Code', 'ChatGPT Desktop', 'ChatGPT Web']) {
+    const row = { ...run('same'), agent }
+    const { ids, context } = await boot([row])
+    await ids.stack.children[0].onclick()
+    await ids.mini.onclick()
+    const initial = ids.stack.children[0]
+    row.state = agent.startsWith('ChatGPT') ? 'ready' : 'stopped'
+    await context.tick()
+    assert.equal(ids.stack.children[0].dataset.session, 'idle')
+    row.state = 'running'
+    await context.tick()
+    const tile = ids.stack.children[0]
+    assert.equal(tile.dataset.session, 'same')
+    assert.notEqual(tile, initial)
+    const ring = tile.children[0]
+    assert.match(ring.className, /arriving/)
+    ring.onanimationend({ target: ring })
+    row.at = Date.now()
+    await context.tick()
+    assert.equal(ids.stack.children[0], tile)
+    assert.equal(ring.className, 'ring')
+    row.start += 1000
+    await context.tick()
+    assert.notEqual(ids.stack.children[0], tile)
+    assert.match(ids.stack.children[0].children[0].className, /arriving/)
+  }
+})
+test('a restart while expanded lands once on collapse and respects reduced motion', async () => {
+  for (const reduce of [true, false]) {
+    const row = run('a')
+    const { ids, context } = await boot([row], reduce)
+    await ids.stack.children[0].onclick()
+    row.state = 'stopped'
+    await context.tick()
+    row.state = 'running'
+    await context.tick()
+    await ids.mini.onclick()
+    assert.equal(ids.stack.children[0].children[0].className.includes('arriving'), !reduce)
+  }
+})
