@@ -103,6 +103,93 @@ fn steps(list: &Value) -> Vec<String> {
     out
 }
 
+// Claude Desktop can stop the VM without writing a transcript interruption.
+// Only keep lifecycle markers, keyed by the Desktop ID in the session metadata.
+#[derive(Default)]
+struct Lifecycle {
+    offset: u64,
+    stops: HashMap<String, i64>,
+}
+impl Lifecycle {
+    fn record(&mut self, line: &str) {
+        let Some((time, event)) = line.trim_end().split_once(" [info] ") else {
+            return;
+        };
+        let id = if let Some(id) =
+            event.strip_prefix("LocalAgentModeSessions.stop: sessionId=local_")
+        {
+            id
+        } else if let Some((id, transition)) = event
+            .strip_prefix("[Lifecycle] Session local_")
+            .and_then(|s| s.split_once(": "))
+        {
+            match transition.split_once(" → ").map(|(_, to)| to) {
+                Some("running") => {
+                    self.stops.remove(id);
+                    return;
+                }
+                Some("stopping") => id,
+                Some("idle") if transition == "stopping → idle" && !self.stops.contains_key(id) => {
+                    id
+                }
+                _ => return,
+            }
+        } else {
+            return;
+        };
+        if let Some(at) = chrono::NaiveDateTime::parse_from_str(time, "%Y-%m-%d %H:%M:%S")
+            .ok()
+            .and_then(|t| t.and_local_timezone(chrono::Local).latest())
+        {
+            self.stops.insert(id.into(), at.timestamp_millis());
+        }
+    }
+    fn refresh(&mut self, path: &Path) -> std::io::Result<()> {
+        let file = File::open(path)?;
+        let len = file.metadata()?.len();
+        if len < self.offset {
+            self.offset = 0;
+        }
+        if len == self.offset {
+            return Ok(());
+        }
+        let mut input = BufReader::new(file);
+        let start = self.offset.max(len.saturating_sub(2_000_000));
+        input.seek(SeekFrom::Start(start))?;
+        if start > self.offset {
+            input.skip_until(b'\n')?;
+            self.offset = input.stream_position()?;
+        }
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            let n = input.read_until(b'\n', &mut buf)?;
+            if buf.last() != Some(&b'\n') {
+                break;
+            }
+            self.offset += n as u64;
+            if let Ok(line) = std::str::from_utf8(&buf) {
+                self.record(line)
+            }
+        }
+        self.stops
+            .retain(|_, at| Utc::now().timestamp_millis() - *at < 86_400_000);
+        Ok(())
+    }
+}
+fn interrupted(content: &Value) -> bool {
+    let marker = |v: &Value| {
+        matches!(
+            v.as_str(),
+            Some("[Request interrupted by user]" | "[Request interrupted by user for tool use]")
+        )
+    };
+    marker(content)
+        || content.as_array().is_some_and(|parts| {
+            parts.len() == 1 && parts[0]["type"] == "text" && marker(&parts[0]["text"])
+        })
+}
+
 #[derive(Default)]
 struct Log {
     offset: u64,
@@ -110,8 +197,18 @@ struct Log {
     claude: bool,
     thread: String,
     internal: bool,
+    turn: Option<String>,
+    prompt: i64,
 }
 impl Log {
+    fn apply_stop(&self, row: &mut Row, stop: Option<i64>) {
+        // Lifecycle timestamps have seconds precision. Late retries aren't new prompts.
+        if let Some(at) = stop.filter(|at| self.prompt < at + 1000) {
+            row.state = "stopped".into();
+            row.at = at.max(row.start);
+            row.questions.clear();
+        }
+    }
     fn record(&mut self, v: &Value) {
         let typ = v["type"].as_str().unwrap_or("");
         let p = &v["payload"];
@@ -121,14 +218,49 @@ impl Log {
             r.usage(&p["rate_limits"], at);
         }
         let content = &v["message"]["content"];
+        let stop = self.claude
+            && match typ {
+                "user" => interrupted(content),
+                "system" => matches!(
+                    v["subtype"].as_str(),
+                    Some("interrupted" | "cancelled" | "canceled")
+                ),
+                "assistant" => matches!(
+                    v["message"]["stop_reason"].as_str(),
+                    Some("interrupted" | "cancelled" | "canceled")
+                ),
+                _ => false,
+            };
         let prompt = self.claude
             && typ == "user"
             && v["isMeta"] != true
+            && !stop
             && !content
                 .as_array()
                 .is_some_and(|a| a.iter().any(|x| x["type"] == "tool_result"));
+        let mut restart = prompt;
         if prompt {
+            self.prompt = at;
             r.steps.clear();
+            r.questions.clear();
+        }
+        if !self.claude && typ == "event_msg" {
+            let id = p["turn_id"].as_str();
+            restart = p["type"] == "task_started"
+                || (p["type"] == "user_message" && (id.is_none() || id != self.turn.as_deref()));
+            if restart {
+                if p["type"] == "task_started" || id.is_some() {
+                    self.turn = id.map(str::to_owned)
+                }
+            } else if id.zip(self.turn.as_deref()).is_some_and(|(a, b)| a != b) {
+                return;
+            }
+        }
+        if r.state == "stopped"
+            && !restart
+            && !matches!(typ, "session_meta" | "custom-title" | "ai-title")
+        {
+            return;
         }
         let had_question = !r.questions.is_empty();
         crate::questions::observe(&mut r.questions, v, self.claude);
@@ -197,6 +329,7 @@ impl Log {
         let state = if self.claude {
             r.agent = "Claude Code".into();
             match typ {
+                _ if stop => "stopped",
                 "user" if v["isMeta"] != true => "running",
                 "assistant"
                     if v["isApiErrorMessage"] == true
@@ -337,6 +470,7 @@ impl Log {
 }
 #[derive(Default)]
 pub struct Sessions {
+    lifecycle: HashMap<PathBuf, Lifecycle>,
     logs: HashMap<PathBuf, Log>,
     titles: HashMap<String, String>,
     index_len: u64,
@@ -363,6 +497,9 @@ impl Sessions {
             "AppData/Local/Claude",
             "AppData/Roaming/Claude",
         ] {
+            let path = home.join(root).join("logs/main.log");
+            let lifecycle = self.lifecycle.entry(path.clone()).or_default();
+            let _ = lifecycle.refresh(&path);
             let base = home.join(root).join("local-agent-mode-sessions");
             // Only inspect per-session metadata and the matching VM project.
             // Never walk mounted workspaces, audit files or plugin directories.
@@ -414,7 +551,7 @@ impl Sessions {
                     .chars()
                     .take(120)
                     .collect();
-                desktop.insert(id.to_owned(), title);
+                desktop.insert(id.to_owned(), (title, lifecycle.stops.get(local).copied()));
                 let project = path
                     .parent()
                     .unwrap()
@@ -481,7 +618,8 @@ impl Sessions {
             }
             let stem = path.file_stem().unwrap().to_string_lossy();
             if c {
-                if let Some(title) = desktop.get(stem.as_ref()) {
+                if let Some((title, stop)) = desktop.get(stem.as_ref()) {
+                    log.apply_stop(&mut r, *stop);
                     if !title.is_empty() {
                         r.title = title.clone()
                     }
@@ -540,6 +678,13 @@ fn api(exe: &Path, route: &str) -> Option<Value> {
     let _ = child.wait();
     None
 }
+fn opencode_stopped(outcome: &Value, start: i64, end: i64) -> bool {
+    start <= end
+        && matches!(
+            outcome.as_str(),
+            Some("interrupted" | "cancelled" | "canceled")
+        )
+}
 fn opencode_cli() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
         .join("Programs/ai.opencode.desktop/opencode-cli.exe")
@@ -597,7 +742,10 @@ pub fn opencode() -> Vec<Row> {
                 api(&exe, &format!("/api/form?location[directory]={encoded}"))
                     .filter(|f| f["data"].is_array())
             });
-            let questions = if let Some(f) = location {
+            let stopped = opencode_stopped(&v["outcome"], start, end);
+            let questions = if stopped {
+                vec![]
+            } else if let Some(f) = location {
                 let forms: Vec<_> = f["data"]
                     .as_array()
                     .unwrap()
@@ -613,7 +761,9 @@ pub fn opencode() -> Vec<Row> {
             if !v["parentID"].is_null() && questions.is_empty() {
                 continue;
             }
-            let state = if !questions.is_empty() {
+            let state = if stopped {
+                "stopped"
+            } else if !questions.is_empty() {
                 "review"
             } else if start > end {
                 if api(&exe, &format!("/api/session/{id}/permission"))
@@ -669,7 +819,117 @@ pub fn opencode() -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
+    #[test]
+    #[ignore]
+    fn replay_desktop_stop() {
+        let path = PathBuf::from(std::env::var_os("PERCH_CLAUDE_REPLAY").unwrap());
+        let meta: Value = serde_json::from_reader(File::open(&path).unwrap()).unwrap();
+        let id = meta["cliSessionId"].as_str().unwrap();
+        let local = path
+            .file_stem()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .strip_prefix("local_")
+            .unwrap();
+        let mut sessions = Sessions::default();
+        let rows = sessions.scan_at(0);
+        let at = sessions
+            .lifecycle
+            .values()
+            .find_map(|l| l.stops.get(local))
+            .copied()
+            .unwrap();
+        let raw = sessions
+            .logs
+            .iter()
+            .find(|(p, _)| p.file_stem().unwrap() == id)
+            .unwrap()
+            .1;
+        assert_eq!(raw.row.state, "running");
+        assert!(raw.prompt <= at + 999);
+        let row = rows
+            .iter()
+            .find(|r| r.id == format!("claude:{id}"))
+            .unwrap();
+        assert_eq!(row.state, "stopped");
+        assert_eq!(row.at, at);
+        assert!(row.questions.is_empty());
+    }
+    #[test]
+    fn desktop_stop_is_scoped_and_reversible() {
+        let mut life = Lifecycle::default();
+        life.record("2026-12-19 16:38:18 [info] LocalAgentModeSessions.stop: sessionId=local_abc");
+        life.record("2026-12-19 16:38:19 [info] [Lifecycle] Session local_abc: stopping → idle");
+        let at = life.stops["abc"];
+        let mut log = Log {
+            claude: true,
+            ..Default::default()
+        };
+        log.record(&json!({"type":"assistant","timestamp":chrono::DateTime::from_timestamp_millis(at+5000).unwrap().to_rfc3339(),"message":{"content":[{"type":"tool_use","name":"AskUserQuestion","id":"a","input":{"questions":[{"question":"Which?"}]}}]}}));
+        assert!(!log.row.questions.is_empty());
+        let mut row = log.row.clone();
+        log.apply_stop(&mut row, life.stops.get("other").copied());
+        assert_eq!(row.state, "running");
+        log.apply_stop(&mut row, Some(at));
+        assert_eq!(row.state, "stopped");
+        assert!(row.questions.is_empty());
+        log.record(&json!({"type":"user","timestamp":chrono::DateTime::from_timestamp_millis(at+6000).unwrap().to_rfc3339(),"message":{"content":"again"}}));
+        let mut row = log.row.clone();
+        log.apply_stop(&mut row, Some(at));
+        assert_eq!(row.state, "running");
+        assert_eq!(row.start, at + 6000);
+        life.record(
+            "2026-12-19 16:38:24 [info] [Lifecycle] Session local_abc: initializing → running",
+        );
+        assert!(life.stops.is_empty());
+    }
+    #[test]
+    fn cli_interrupt_survives_late_tool_output() {
+        for content in [
+            json!("[Request interrupted by user]"),
+            json!([{"type":"text","text":"[Request interrupted by user for tool use]"}]),
+        ] {
+            let mut log = Log {
+                claude: true,
+                ..Default::default()
+            };
+            for (kind, msg, state) in [
+                ("user", json!("start"), "running"),
+                ("user", content, "stopped"),
+                ("user", json!([{"type":"tool_result"}]), "stopped"),
+                ("assistant", json!("late"), "stopped"),
+                ("user", json!("again"), "running"),
+            ] {
+                log.record(&json!({"timestamp":"2026-12-19T21:38:05Z","type":kind,"message":{"content":msg}}));
+                assert_eq!(log.row.state, state);
+            }
+        }
+    }
+    #[test]
+    fn codex_abort_is_terminal_for_one_turn() {
+        let mut log = Log::default();
+        for (id, kind, state) in [
+            ("a", "task_started", "running"),
+            ("a", "turn_aborted", "stopped"),
+            ("a", "exec_command_begin", "stopped"),
+            ("a", "task_complete", "stopped"),
+            ("b", "task_started", "running"),
+            ("a", "turn_aborted", "running"),
+            ("b", "task_complete", "done"),
+        ] {
+            log.record(&json!({"timestamp":"2026-12-19T21:38:05Z","type":"event_msg","payload":{"type":kind,"turn_id":id}}));
+            assert_eq!(log.row.state, state);
+        }
+    }
+    #[test]
+    fn opencode_new_busy_overrides_old_interruption() {
+        assert!(opencode_stopped(&json!("interrupted"), 100, 200));
+        assert!(!opencode_stopped(&json!("interrupted"), 300, 200));
+        assert!(!opencode_stopped(&json!("succeeded"), 100, 200));
+    }
     #[test]
     fn history_keeps_five_durations_and_omits_call_details() {
         let mut l = Log::default();

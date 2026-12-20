@@ -223,3 +223,18 @@ test('only unexpired quota readings are shown', async () => {
   assert.match(ids.usage.children[0].title, /5h · 71%/)
   assert.doesNotMatch(ids.usage.children[0].title, /7d/)
 })
+
+test('stopping one agent removes only its live icon and freezes its label', async () => {
+  const rows = [run('one'), run('two')]
+  const { ids, context } = await boot(rows, true)
+  rows[0].state = 'stopped'
+  rows[0].at = Date.now()
+  await context.tick()
+  assert.equal(ids.stack.children.length, 1)
+  assert.equal(ids.stack.children[0].children[1].textContent, 'Thread two')
+  await ids.stack.children[0].onclick()
+  await context.tick()
+  assert.equal(ids.rows.children[0].children[3].textContent, 'Stopped')
+  ids.back.onclick()
+  assert.equal(ids.rows.children.length, 1)
+})
