@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Perch</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="perch.js"></script>
+  </head>
+  <body>
+    <main id="island">
+      <section id="stack" aria-label="Active sessions"></section>
+      <div id="full" hidden>
+        <header>
+          <button
+            id="grip"
+            aria-label="Drag Perch"
+            title="Drag to a screen edge"
+          ></button>
+          <button id="toggle" aria-expanded="false">
+            <strong id="caption">Perch</strong><span id="usage"></span
+            ><time id="timer"></time><span id="arrow"></span>
+          </button>
+        </header>
+        <section id="panel">
+          <div id="meta"></div>
+          <div id="track" role="img" hidden></div>
+          <div id="rows"></div>
+          <footer>
+            <button id="back"></button><button id="quiet"></button
+            ><button id="mini" title="Collapse to logos only">Icons</button>
+            <button id="collapse">Collapse</button>
+          </footer>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

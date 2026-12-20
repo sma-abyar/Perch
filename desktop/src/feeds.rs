@@ -1,0 +1,757 @@
+use crate::{Activity, Row};
+
+impl Row {
+    fn usage(&mut self, limits: &Value, at: i64) {
+        if limits["limit_id"].as_str().is_some_and(|id| id != "codex") {
+            return;
+        }
+        for field in ["primary", "secondary"] {
+            let w = &limits[field];
+            let (Some(minutes), Some(used), Some(reset)) = (
+                w["window_minutes"].as_i64(),
+                w["used_percent"].as_f64(),
+                w["resets_at"].as_i64(),
+            ) else {
+                continue;
+            };
+            if !matches!(minutes, 300 | 10080) || !(0.0..=100.0).contains(&used) {
+                continue;
+            }
+            self.quotas.retain(|q| q.minutes != minutes);
+            self.quotas.push(crate::Quota {
+                minutes,
+                left: 100. - used,
+                reset,
+                observed: at,
+            });
+        }
+    }
+    fn tool(&mut self, id: &Value, tool: Option<&str>, at: i64) {
+        let Some(id) = id.as_str() else { return };
+        if let Some(kind) = tool {
+            let title = match kind {
+                "Read" => "Read file",
+                "Edit" | "Write" | "apply_patch" => "Edit file",
+                "Grep" | "Glob" => "Search project",
+                "exec" | "Bash" | "exec_command" => "Run command",
+                "js" => "Use desktop",
+                "wait" => "Wait for task",
+                "web_search" | "WebSearch" => "Search web",
+                _ => "Use tool",
+            };
+            if self.activities.len() >= 5 {
+                self.activities.remove(0);
+            }
+            self.activities.push(Activity {
+                id: id.into(),
+                title: title.into(),
+                start: at,
+                end: 0,
+            });
+        } else if let Some(a) = self.activities.iter_mut().find(|a| a.id == id) {
+            a.end = at
+        }
+    }
+}
+
+use chrono::Utc;
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, SystemTime},
+};
+use walkdir::WalkDir;
+
+fn name(s: &str) -> String {
+    s.trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(60)
+        .collect()
+}
+fn stamp(v: &Value) -> i64 {
+    v["timestamp"]
+        .as_str()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|t| t.timestamp_millis())
+        .unwrap_or(0)
+}
+
+// Keep only the reported status of each step. A partial or unfamiliar plan
+// cannot be represented faithfully, so omit the whole indicator.
+fn steps(list: &Value) -> Vec<String> {
+    let Some(items) = list.as_array() else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    for item in items {
+        match item["status"].as_str() {
+            Some("pending" | "in_progress" | "completed") => {
+                out.push(item["status"].as_str().unwrap().into())
+            }
+            Some("cancelled" | "canceled") => continue,
+            _ => return vec![],
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+struct Log {
+    offset: u64,
+    row: Row,
+    claude: bool,
+    thread: String,
+    internal: bool,
+}
+impl Log {
+    fn record(&mut self, v: &Value) {
+        let typ = v["type"].as_str().unwrap_or("");
+        let p = &v["payload"];
+        let r = &mut self.row;
+        let at = stamp(v);
+        if !self.claude && typ == "event_msg" && p["type"] == "token_count" {
+            r.usage(&p["rate_limits"], at);
+        }
+        let content = &v["message"]["content"];
+        let prompt = self.claude
+            && typ == "user"
+            && v["isMeta"] != true
+            && !content
+                .as_array()
+                .is_some_and(|a| a.iter().any(|x| x["type"] == "tool_result"));
+        if prompt {
+            r.steps.clear();
+        }
+        let had_question = !r.questions.is_empty();
+        crate::questions::observe(&mut r.questions, v, self.claude);
+        if !r.questions.is_empty() || had_question {
+            if at > 0 {
+                r.at = at
+            }
+            if r.state.is_empty() || (r.questions.is_empty() && r.state == "review") {
+                r.state = "running".into()
+            }
+        }
+        let meta = if self.claude { v } else { p };
+        if let Some(s) = meta["cwd"].as_str() {
+            r.project = name(s)
+        }
+        if typ == "custom-title" || typ == "ai-title" {
+            if let Some(title) = v["customTitle"].as_str().or_else(|| v["aiTitle"].as_str()) {
+                r.title = title.chars().take(120).collect();
+            }
+        }
+        if typ == "turn_context" || typ == "assistant" {
+            if let Some(model) = meta["model"]
+                .as_str()
+                .or_else(|| v["message"]["model"].as_str())
+            {
+                r.model = model.chars().take(60).collect()
+            }
+        }
+        if typ == "event_msg" && p["type"] == "task_started" {
+            r.steps.clear()
+        }
+        if typ == "event_msg" && p["type"] == "plan_update" {
+            r.steps = steps(&p["plan"])
+        }
+        if typ == "response_item" && p["type"] == "function_call" && p["name"] == "update_plan" {
+            if let Some(args) = p["arguments"]
+                .as_str()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            {
+                r.steps = steps(&args["plan"]);
+            }
+        }
+        if typ == "response_item" {
+            match p["type"].as_str() {
+                Some("function_call" | "custom_tool_call") => {
+                    r.tool(&p["call_id"], p["name"].as_str(), at)
+                }
+                Some("function_call_output" | "custom_tool_call_output") => {
+                    r.tool(&p["call_id"], None, at)
+                }
+                _ => (),
+            }
+        }
+        if self.claude {
+            for part in v["message"]["content"].as_array().into_iter().flatten() {
+                if part["type"] == "tool_use" && part["name"] == "TodoWrite" {
+                    r.steps = steps(&part["input"]["todos"])
+                }
+                match part["type"].as_str() {
+                    Some("tool_use") => r.tool(&part["id"], part["name"].as_str(), at),
+                    Some("tool_result") => r.tool(&part["tool_use_id"], None, at),
+                    _ => (),
+                }
+            }
+        }
+        let state = if self.claude {
+            r.agent = "Claude Code".into();
+            match typ {
+                "user" if v["isMeta"] != true => "running",
+                "assistant"
+                    if v["isApiErrorMessage"] == true
+                        && matches!(
+                            v["error"].as_str(),
+                            Some("rate_limit" | "rate_limit_error" | "usage_limit_exceeded")
+                        ) =>
+                {
+                    "limited"
+                }
+                "assistant" if v["isApiErrorMessage"] == true => "failed",
+                "assistant"
+                    if matches!(
+                        v["message"]["stop_reason"].as_str(),
+                        Some("end_turn" | "stop_sequence" | "max_tokens")
+                    ) =>
+                {
+                    "done"
+                }
+                "assistant" => "running",
+                "system" if v["subtype"] == "turn_duration" => "done",
+                _ => return,
+            }
+        } else {
+            if typ == "session_meta" {
+                self.internal =
+                    p["thread_source"] == "guardian_review" || !p["source"]["subagent"].is_null();
+                self.thread = p["id"].as_str().unwrap_or_default().into();
+                r.agent = if p["originator"] == "Codex Desktop" {
+                    "Codex Desktop"
+                } else {
+                    "Codex"
+                }
+                .into();
+                return;
+            }
+            if typ != "event_msg" {
+                return;
+            }
+            match p["type"].as_str() {
+                Some("task_started" | "user_message") => "running",
+                Some("task_complete" | "error")
+                    if matches!(
+                        p["error"]["codex_error_info"]
+                            .as_str()
+                            .or_else(|| p["codex_error_info"].as_str()),
+                        Some("usage_limit_exceeded" | "rate_limit_exceeded")
+                    ) =>
+                {
+                    "limited"
+                }
+                Some("task_complete" | "error")
+                    if matches!(
+                        p["error"]["codex_error_info"]
+                            .as_str()
+                            .or_else(|| p["codex_error_info"].as_str()),
+                        Some("interrupted" | "cancelled" | "canceled")
+                    ) =>
+                {
+                    "stopped"
+                }
+                Some("task_complete") if !p["error"].is_null() => "failed",
+                Some("task_complete") => "done",
+                Some("turn_aborted") => "stopped",
+                Some(
+                    "exec_approval_request" | "apply_patch_approval_request" | "request_user_input",
+                ) => "review",
+                Some("exec_command_end" | "patch_apply_end" | "item_completed" | "token_count")
+                    if r.state == "running" || r.state.is_empty() =>
+                {
+                    "running"
+                }
+                Some("exec_command_begin" | "patch_apply_begin") => "running",
+                _ => return,
+            }
+        };
+        if at == 0 {
+            return;
+        }
+        if state == "running" && (prompt || (r.state != "running" && r.state != "review")) {
+            r.activities.clear();
+            r.start = at
+        }
+        if state == "stopped" {
+            r.questions.clear();
+        }
+        if state == "limited" {
+            r.limited.push(at);
+            if r.limited.len() > 20 {
+                r.limited.remove(0);
+            }
+        }
+        r.state = state.into();
+        r.at = at;
+    }
+    fn refresh(&mut self, path: &Path) -> std::io::Result<()> {
+        let mut file = File::open(path)?;
+        let len = file.metadata()?.len();
+        if len == self.offset {
+            return Ok(());
+        }
+        if len < self.offset {
+            *self = Self {
+                claude: self.claude,
+                ..Default::default()
+            };
+        }
+        let mut buf = Vec::new();
+        // Read the metadata header and a bounded tail on first attachment.
+        if len - self.offset > 2_000_000 {
+            if self.offset == 0 && !self.claude {
+                let mut head = BufReader::new((&mut file).take(1_000_000));
+                head.read_until(b'\n', &mut buf)?;
+                if let Ok(v) = serde_json::from_slice(&buf) {
+                    self.record(&v)
+                }
+            }
+            file.seek(SeekFrom::Start(len - 2_000_000))?;
+            let mut reader = BufReader::new(&mut file);
+            reader.skip_until(b'\n')?;
+            self.offset = reader.stream_position()?;
+        }
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut input = BufReader::new(file.take(len - self.offset));
+        loop {
+            buf.clear();
+            let n = input.read_until(b'\n', &mut buf)?;
+            if buf.last() != Some(&b'\n') {
+                break;
+            }
+            self.offset += n as u64;
+            if let Ok(v) = serde_json::from_slice(&buf) {
+                self.record(&v)
+            }
+        }
+        Ok(())
+    }
+}
+#[derive(Default)]
+pub struct Sessions {
+    logs: HashMap<PathBuf, Log>,
+    titles: HashMap<String, String>,
+    index_len: u64,
+    sizes: HashMap<PathBuf, (u64, SystemTime)>,
+}
+impl Sessions {
+    pub fn scan(&mut self) -> Vec<Row> {
+        self.scan_at(Utc::now().timestamp_millis())
+    }
+    fn scan_at(&mut self, now_ms: i64) -> Vec<Row> {
+        let home = PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default());
+        let codex = std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .unwrap_or(home.join(".codex"))
+            .join("sessions");
+        let claude = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .unwrap_or(home.join(".claude"))
+            .join("projects");
+        let mut sources = vec![(codex.clone(), 4, false), (claude, 2, true)];
+        let mut desktop = HashMap::new();
+        for root in [
+            "AppData/Local/Claude-3p",
+            "AppData/Local/Claude",
+            "AppData/Roaming/Claude",
+        ] {
+            let base = home.join(root).join("local-agent-mode-sessions");
+            // Only inspect per-session metadata and the matching VM project.
+            // Never walk mounted workspaces, audit files or plugin directories.
+            for entry in WalkDir::new(base)
+                .min_depth(3)
+                .max_depth(3)
+                .into_iter()
+                .flatten()
+            {
+                let path = entry.path();
+                let Some(local) = path
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .and_then(|s| s.strip_prefix("local_"))
+                else {
+                    continue;
+                };
+                if !entry.file_type().is_file()
+                    || path.extension().is_none_or(|e| e != "json")
+                    || local.len() < 8
+                    || !local.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+                {
+                    continue;
+                }
+                if entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() > 86400)
+                {
+                    continue;
+                }
+                let Some(v) = File::open(path)
+                    .ok()
+                    .and_then(|f| serde_json::from_reader::<_, Value>(f.take(2_000_000)).ok())
+                else {
+                    continue;
+                };
+                if v["isArchived"] == true {
+                    continue;
+                }
+                let Some(id) = v["cliSessionId"].as_str() else {
+                    continue;
+                };
+                let title: String = v["title"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(120)
+                    .collect();
+                desktop.insert(id.to_owned(), title);
+                let project = path
+                    .parent()
+                    .unwrap()
+                    .join(&local[..8])
+                    .join(".claude/projects");
+                sources.push((project, 2, true));
+            }
+        }
+        let index = codex.with_file_name("session_index.jsonl");
+        if let Ok(file) = File::open(index) {
+            let len = file.metadata().map_or(0, |m| m.len());
+            if len != self.index_len {
+                self.titles.clear();
+                for line in BufReader::new(file).lines().map_while(Result::ok) {
+                    if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                        if let (Some(id), Some(title)) =
+                            (v["id"].as_str(), v["thread_name"].as_str())
+                        {
+                            self.titles
+                                .insert(id.into(), title.chars().take(120).collect());
+                        }
+                    }
+                }
+                self.index_len = len;
+            }
+        }
+        let now = SystemTime::now();
+        let mut files = vec![];
+        for (base, depth, is_claude) in sources {
+            for e in WalkDir::new(base).max_depth(depth).into_iter().flatten() {
+                if !e.file_type().is_file() || e.path().extension().is_none_or(|x| x != "jsonl") {
+                    continue;
+                }
+                // Windows can keep mtime frozen while Desktop holds the rollout open.
+                let Ok(m) = e.metadata() else { continue };
+                let Some(t) = m.modified().ok() else { continue };
+                let path = e.into_path();
+                let entry = self.sizes.entry(path.clone()).or_insert((m.len(), t));
+                if m.len() != entry.0 {
+                    *entry = (m.len(), now)
+                }
+                if now.duration_since(entry.1).unwrap_or_default().as_secs() < 86400 {
+                    files.push((entry.1, path, is_claude))
+                }
+            }
+        }
+        let paths: std::collections::HashSet<_> = files.iter().map(|(_, path, _)| path).collect();
+        self.logs.retain(|p, _| paths.contains(p));
+        let mut out = HashMap::<String, Row>::new();
+        for (_, path, c) in files {
+            let log = self.logs.entry(path.clone()).or_insert_with(|| Log {
+                claude: c,
+                ..Default::default()
+            });
+            if log.refresh(&path).is_err() || log.internal {
+                continue;
+            }
+            let mut r = log.row.clone();
+            if !c {
+                r.title = self.titles.get(&log.thread).cloned().unwrap_or_default();
+            }
+            if r.state.is_empty() || r.agent.is_empty() {
+                continue;
+            }
+            let stem = path.file_stem().unwrap().to_string_lossy();
+            if c {
+                if let Some(title) = desktop.get(stem.as_ref()) {
+                    if !title.is_empty() {
+                        r.title = title.clone()
+                    }
+                    if r.project == "session" {
+                        r.project.clear()
+                    }
+                }
+                r.id = format!("claude:{stem}");
+            } else {
+                r.id = format!(
+                    "codex:{}",
+                    if log.thread.is_empty() {
+                        stem.as_ref()
+                    } else {
+                        log.thread.as_str()
+                    }
+                );
+            }
+            if !r.questions.is_empty() {
+                r.state = "review".into()
+            }
+            let age = now_ms - r.at;
+            if age > 7200000 && !(r.state == "limited" && age <= 86400000) {
+                continue;
+            }
+            if r.state == "running" && age > 900000 {
+                r.state = "quiet".into()
+            }
+            if out.get(&r.id).is_none_or(|prev| prev.at < r.at) {
+                out.insert(r.id.clone(), r);
+            }
+        }
+        out.into_values().collect()
+    }
+}
+
+fn api(exe: &Path, route: &str) -> Option<Value> {
+    let mut child = Command::new(exe)
+        .args(["api", "GET", route])
+        .creation_flags(0x08000000)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let stdout = child.stdout.take()?;
+    let read = std::thread::spawn(move || {
+        serde_json::from_reader::<_, Value>(stdout.take(4_000_000)).ok()
+    });
+    for _ in 0..60 {
+        if let Ok(Some(s)) = child.try_wait() {
+            return s.success().then(|| read.join().ok().flatten()).flatten();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+fn opencode_cli() -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
+        .join("Programs/ai.opencode.desktop/opencode-cli.exe")
+}
+
+pub fn opencode() -> Vec<Row> {
+    let exe = opencode_cli();
+    if !exe.is_file() {
+        return vec![];
+    }
+    let mut rows = vec![];
+    let mut seen = std::collections::HashSet::new();
+    let mut location_forms = HashMap::<String, Option<Value>>::new();
+    let mut cursors = std::collections::HashSet::new();
+    let base = "/api/session?limit=50&order=desc&archived=false";
+    let mut route = base.to_string();
+    while let Some(data) = api(&exe, &route) {
+        let mut recent = false;
+        for v in data["data"].as_array().into_iter().flatten() {
+            if v["time"]["updated"]
+                .as_i64()
+                .is_some_and(|at| Utc::now().timestamp_millis() - at <= 7200000)
+            {
+                recent = true;
+            }
+            let Some(id) = v["id"].as_str() else { continue };
+            if !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                || !v["time"]["archived"].is_null()
+            {
+                continue;
+            }
+            let time = &v["time"];
+            let start = time["busy"].as_i64().unwrap_or_default();
+            let end = time["idle"].as_i64().unwrap_or_default();
+            if !seen.insert(id.to_owned()) {
+                continue;
+            }
+            let at = start
+                .max(end)
+                .max(time["updated"].as_i64().unwrap_or_default());
+            if Utc::now().timestamp_millis() - at > 7200000 && start <= end {
+                continue;
+            }
+            recent = true;
+            // A form can suspend a run and clear busy. Query once per directory,
+            // including child sessions, and match the actual owner by session ID.
+            let dir = v["location"]["directory"].as_str().unwrap_or_default();
+            let location = location_forms.entry(dir.to_string()).or_insert_with(|| {
+                if dir.is_empty() {
+                    return None;
+                }
+                let encoded: String = dir.bytes().map(|b| format!("%{b:02X}")).collect();
+                api(&exe, &format!("/api/form?location[directory]={encoded}"))
+                    .filter(|f| f["data"].is_array())
+            });
+            let questions = if let Some(f) = location {
+                let forms: Vec<_> = f["data"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|item| item["sessionID"] == id)
+                    .collect();
+                crate::questions::forms(&serde_json::json!({"data":forms}))
+            } else {
+                api(&exe, &format!("/api/session/{id}/form"))
+                    .map(|f| crate::questions::forms(&f))
+                    .unwrap_or_default()
+            };
+            if !v["parentID"].is_null() && questions.is_empty() {
+                continue;
+            }
+            let state = if !questions.is_empty() {
+                "review"
+            } else if start > end {
+                if api(&exe, &format!("/api/session/{id}/permission"))
+                    .is_some_and(|a| a["data"].as_array().is_some_and(|x| !x.is_empty()))
+                {
+                    "review"
+                } else {
+                    "running"
+                }
+            } else {
+                match v["outcome"].as_str() {
+                    Some("succeeded") => "done",
+                    Some("failed") => "failed",
+                    _ => "quiet",
+                }
+            };
+            rows.push(Row {
+                questions,
+                limited: vec![],
+                quotas: vec![],
+                id: id.into(),
+                title: v["title"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(120)
+                    .collect(),
+                model: v["model"]["id"].as_str().unwrap_or("").into(),
+                steps: steps(&v["todos"]),
+                activities: vec![],
+                agent: "OpenCode".into(),
+                project: name(v["location"]["directory"].as_str().unwrap_or("")),
+                state: state.into(),
+                start,
+                at,
+            });
+        }
+        if !recent {
+            break;
+        }
+        let Some(cursor) = data["cursor"]["next"].as_str() else {
+            break;
+        };
+        if cursor.is_empty() || !cursors.insert(cursor.to_owned()) {
+            break;
+        }
+        let encoded: String = cursor.bytes().map(|b| format!("%{b:02X}")).collect();
+        route = format!("{base}&cursor={encoded}");
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_keeps_five_durations_and_omits_call_details() {
+        let mut l = Log::default();
+        for i in 0..6 {
+            for (kind, at) in [
+                ("custom_tool_call", "2026-01-01T01:00:00Z"),
+                ("custom_tool_call_output", "2026-01-01T01:00:02Z"),
+            ] {
+                l.record(&serde_json::json!({"type":"response_item","timestamp":at,"payload":{"type":kind,"name":"exec","call_id":i.to_string(),"input":"secret input","output":"secret output"}}));
+            }
+        }
+        assert_eq!(l.row.activities.len(), 5);
+        let a = &l.row.activities[0];
+        assert_eq!(a.end - a.start, 2000);
+        assert!(!serde_json::to_string(&l.row).unwrap().contains("secret"));
+    }
+    #[test]
+    fn limits_survive_unrelated_counters_and_next_turn() {
+        let mut log = Log::default();
+        log.row.usage(&serde_json::json!({"limit_id":"codex","primary":{"used_percent":32,"window_minutes":300,"resets_at":200},"secondary":{"used_percent":52,"window_minutes":10080,"resets_at":500}}),100);
+        log.row.usage(
+            &serde_json::json!({"limit_id":"premium","primary":null}),
+            120,
+        );
+        assert_eq!(log.row.quotas[0].left, 68.);
+        assert_eq!(log.row.quotas[1].left, 48.);
+        log.record(&serde_json::json!({"timestamp":"2026-12-19T21:38:41Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"usage_limit_exceeded"}}}));
+        assert_eq!(log.row.state, "limited");
+        log.record(&serde_json::json!({"timestamp":"2026-12-20T06:40:01Z","type":"event_msg","payload":{"type":"task_started"}}));
+        assert_eq!(log.row.state, "running");
+        assert_eq!(log.row.limited.len(), 1)
+    }
+    #[test]
+    fn exclude_background_reviews_only() {
+        for (source, kind, internal) in [
+            (serde_json::json!("vscode"), "user", false),
+            (
+                serde_json::json!({"subagent":"review"}),
+                "guardian_review",
+                true,
+            ),
+        ] {
+            let mut l = Log::default();
+            l.record(&serde_json::json!({"type":"session_meta","payload":{"source":source,"thread_source":kind}}));
+            assert_eq!(l.internal, internal);
+        }
+    }
+    #[test]
+    fn plans_are_scoped_to_one_turn() {
+        let mut l = Log::default();
+        l.record(&serde_json::json!({"type":"response_item","payload":{"type":"function_call","name":"update_plan","arguments":r#"{"plan":[{"status":"completed"},{"status":"in_progress"}]}"#}}));
+        assert_eq!(l.row.steps, ["completed", "in_progress"]);
+        l.record(&serde_json::json!({"type":"event_msg","payload":{"type":"task_started"}}));
+        assert!(l.row.steps.is_empty());
+        let mut c = Log {
+            claude: true,
+            ..Default::default()
+        };
+        c.record(&serde_json::json!({"type":"assistant","message":{"content":[{"type":"tool_use","name":"TodoWrite","input":{"todos":[{"status":"pending"}]}}]}}));
+        assert_eq!(c.row.steps, ["pending"]);
+        assert!(steps(&serde_json::json!([{"status":"unknown"}])).is_empty())
+    }
+    #[test]
+    fn desktop_turn() {
+        let mut l = Log::default();
+        l.record(&serde_json::json!({"type":"session_meta","payload":{"cwd":"C:\\work\\Perch","originator":"Codex Desktop"}}));
+        for (kind, s) in [("task_started", "running"), ("task_complete", "done")] {
+            l.record(&serde_json::json!({"type":"event_msg","timestamp":"2026-01-01T01:00:00Z","payload":{"type":kind}}));
+            assert_eq!(l.row.state, s);
+        }
+        assert_eq!(l.row.agent, "Codex Desktop");
+        assert_eq!(l.row.project, "Perch");
+    }
+    #[test]
+    fn claude_turn() {
+        let mut l = Log {
+            claude: true,
+            ..Default::default()
+        };
+        for (reason, s) in [("tool_use", "running"), ("end_turn", "done")] {
+            l.record(&serde_json::json!({"type":"assistant","timestamp":"2026-01-01T01:00:00Z","message":{"stop_reason":reason}}));
+            assert_eq!(l.row.state, s);
+        }
+    }
+}

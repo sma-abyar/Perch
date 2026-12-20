@@ -1,0 +1,652 @@
+'use strict'
+const $ = (id) => document.getElementById(id)
+const invoke = window.__TAURI__.core.invoke
+const card = $('island'),
+  reduce = matchMedia('(prefers-reduced-motion:reduce)')
+const paths = {
+  down: 'M5 8l5 5 5-5',
+  back: 'M10 4l-6 6 6 6M4 10h12',
+  up: 'M5 12l5-5 5 5',
+  list: 'M7 5h10M7 10h10M7 15h10M3 5h.3M3 10h.3M3 15h.3',
+  running: 'M4 10h3l2-6 3 12 2-6h3',
+  done: 'M3 10l5 5 9-10',
+  limited: 'M10 3v9M10 16v.1',
+  failed: 'M5 5l10 10M5 15 15 5',
+  review: 'M10 4v7M10 15v.4',
+  quiet: 'M4 10h12',
+  stopped: 'M5 5h10v10H5z',
+  clock: 'M10 2a8 8 0 1 0 .01 0M10 6v5l3 1',
+  close: 'M5 5l10 10M5 15 15 5',
+  hide: 'M3 3l14 14M6 6q-3 1-5 4 7 9 13 4M9 5q6-1 10 5l-2 2',
+}
+function icon(kind, color = 'currentColor', size = 15) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  for (const [k, v] of Object.entries({
+    viewBox: '0 0 20 20',
+    width: size,
+    height: size,
+    stroke: color,
+    fill: 'none',
+    'stroke-width': 1.55,
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+    'aria-hidden': true,
+  }))
+    svg.setAttribute(k, v)
+  const path = document.createElementNS(svg.namespaceURI, 'path')
+  path.setAttribute('d', paths[kind] || paths.clock)
+  svg.append(path)
+  return svg
+}
+function logo(agent = '') {
+  const img = document.createElement('img')
+  const name = !agent
+    ? 'perch'
+    : agent.startsWith('Claude')
+      ? 'claudecode-color'
+      : agent.startsWith('ChatGPT')
+        ? 'openai'
+        : agent === 'OpenCode'
+          ? 'opencode'
+          : 'codex-color'
+  img.src = 'brands/' + name + '.svg'
+  img.alt = ''
+  img.className = 'brand ' + name
+  img.draggable = false
+  return img
+}
+const labels = {
+  running: 'Running',
+  review: 'Needs review',
+  done: 'Completed',
+  stopped: 'Stopped',
+  failed: 'Failed',
+  limited: 'Limit reached',
+  quiet: 'Idle',
+  ready: 'Ready',
+  open: 'Open',
+  recent: 'Recent',
+}
+let rows = [],
+  go = [],
+  expanded = false,
+  selected = '',
+  busy = false,
+  activeOnly = false,
+  hovering = false,
+  hoverTimer,
+  mini = localStorage.getItem('compact') === 'icons',
+  width = 156,
+  height = 34,
+  edges = [true, false, false, false]
+const current = () => rows.find((r) => r.id === selected)
+const visible = () =>
+  rows.filter((r) => !activeOnly || ['running', 'review'].includes(r.state))
+function anchor(e) {
+  edges = e
+  const [t, r, b, l] = e
+  ;['top', 'right', 'bottom', 'left'].forEach((x, i) =>
+    card.classList.toggle(x, e[i]),
+  )
+  card.style.setProperty('--ox', l ? '0%' : r ? '100%' : '50%')
+  card.style.setProperty('--oy', t ? '0%' : b ? '100%' : '50%')
+  card.style.setProperty(
+    '--angle',
+    (t ? 0 : b ? 180 : l ? -90 : r ? 90 : 0) + 'deg',
+  )
+}
+function node(tag, text, cls = '') {
+  const el = document.createElement(tag)
+  el.textContent = text
+  el.className = cls
+  return el
+}
+function clock(r) {
+  if (!r?.start || !['running', 'done', 'failed', 'stopped'].includes(r.state))
+    return ''
+  const s = Math.max(
+    0,
+    Math.floor(((r.state === 'running' ? Date.now() : r.at) - r.start) / 1000),
+  )
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
+}
+const question = (r) => r?.questions?.[0]?.text
+function rowLabel(r) {
+  if (question(r)) return 'Ask'
+  if (r.state === 'review') return 'Review'
+  if (r.state === 'limited') return 'Limited'
+  if (r.state === 'stopped') return labels.stopped
+  return clock(r) || statusText(r)
+}
+const statusText = (r) => (question(r) ? 'Question' : labels[r.state])
+const isLive = (r) => r.state === 'running' || r.state === 'review'
+const title = (r) => r.title || r.project || r.agent
+const description = (r) =>
+  [r.agent, r.title, r.project, statusText(r), question(r)]
+    .filter(Boolean)
+    .join(' · ')
+const stack = $('stack'),
+  full = $('full')
+const horizontal = () => edges[0] || edges[2]
+const iconsOnly = () => mini && !hovering
+function compactSize(icons = iconsOnly()) {
+  const active = rows.filter(isLive).length
+  const n = Math.max(1, active)
+  const unit = icons ? 30 : active ? 156 : 86
+  if (horizontal())
+    return {
+      width: icons ? Math.min(10, n) * 30 + 6 : Math.min(n, 2) * unit,
+      height: 34,
+    }
+  return { width: icons ? 36 : unit, height: 4 + 30 * Math.min(n, 8) }
+}
+function drawUsage(sel) {
+  const usage = $('usage')
+  usage.replaceChildren()
+  for (const [agent, source] of [['Codex', rows.flatMap(r => r.quotas || [])], ['OpenCode', go]]) {
+    if (sel && !sel.agent.startsWith(agent)) continue
+    for (const minutes of [300, 10080]) {
+      const q = source.filter(q => q.minutes === minutes).sort((a,b) => b.observed - a.observed)[0]
+      if (!q || q.reset * 1000 <= Date.now()) continue
+      const meter = node('span', Math.round(q.left) + '%', 'meter')
+      meter.title = agent + ' · ' + (minutes === 300 ? '5h' : '7d') + ' · ' + meter.textContent
+      usage.append(meter)
+    }
+  }
+}
+function drawStack() {
+  const active = rows.filter(isLive)
+  const items = active.length
+    ? active
+    : [{ agent: '', id: 'idle', state: 'quiet', title: 'Perch' }]
+  stack.classList.toggle('icons', iconsOnly())
+  stack.classList.toggle('horizontal', horizontal())
+  const old = new Map(Array.from(stack.children, (b) => [b.dataset.session, b]))
+  for (const [index, r] of items.entries()) {
+    let btn = old.get(r.id)
+    old.delete(r.id)
+    if (!btn) {
+      btn = node('button', '', 'tile')
+      btn.dataset.session = r.id
+      const ring = node('span', '', 'ring')
+      if (r.id !== 'idle' && !reduce.matches && !expanded) {
+        ring.className += ' arriving'
+        ring.onanimationend = (event) => {
+          if (event.target === ring) ring.className = 'ring'
+        }
+      }
+      ring.append(logo(r.agent))
+      const text = node('span', '', 'summary')
+      text.dir = 'auto'
+      btn.append(ring, text, node('time', ''))
+      btn.onclick = () => {
+        if (question(rows.find((item) => item.id === btn.dataset.session)))
+          selected = btn.dataset.session
+        return toggle()
+      }
+    }
+    if (stack.children[index] !== btn)
+      stack.insertBefore(btn, stack.children[index] || null)
+    const label = description(r)
+    btn.title = label
+    btn.setAttribute('aria-label', label)
+    btn.className = 'tile ' + r.state + (question(r) ? ' asking' : '')
+    btn.children[1].textContent = question(r) || title(r)
+    btn.children[2].textContent = question(r)
+      ? 'Ask'
+      : r.state === 'review'
+        ? 'Review'
+        : clock(r)
+  }
+  old.forEach((el) => el.remove())
+  return compactSize()
+}
+function draw() {
+  if (!expanded) return drawStack()
+  const list = visible(),
+    sel = current(),
+    first = sel || list[0]
+  const running = rows.filter((r) => r.state === 'running').length
+  const review = rows.filter((r) => r.state === 'review').length
+  $('grip').className = first?.state || ''
+  $('grip').replaceChildren(logo(first?.agent))
+  $('caption').textContent = sel
+    ? title(sel)
+    : running + ' running' + (review ? ' · ' + review + ' to review' : '')
+  $('caption').dir = 'auto'
+  drawUsage(sel)
+  $('timer').textContent = sel
+    ? clock(sel)
+    : $('usage').children.length
+      ? ''
+      : list.length + (list.length === 1 ? ' session' : ' sessions')
+  $('arrow').replaceChildren(icon('down', '#aaa', 13))
+  $('toggle').setAttribute('aria-label', 'Collapse Perch')
+  $('toggle').setAttribute('aria-expanded', 'true')
+  $('meta').replaceChildren(
+    node(
+      'span',
+      sel
+        ? [sel.agent, sel.model].filter(Boolean).join(' · ')
+        : 'Agent sessions',
+    ),
+    node('span', sel ? statusText(sel) : 'Last two hours'),
+  )
+  const plan = sel?.steps || []
+  const track = $('track')
+  track.hidden = plan.length === 0
+  track.replaceChildren()
+  if (plan.length) {
+    const completed = plan.filter((status) => status === 'completed').length
+    const summary = completed + ' of ' + plan.length + ' steps completed'
+    track.title = summary
+    track.setAttribute('aria-label', summary)
+    plan.forEach((status, i) => {
+      const segment = node('span', '', status)
+      segment.title = 'Step ' + (i + 1) + ' · ' + status.replace('_', ' ')
+      track.append(segment)
+    })
+  }
+  const box = $('rows'),
+    scroll = box.dataset.view === selected ? box.scrollTop : 0
+  box.dataset.view = selected
+  const focus = document.activeElement?.dataset.session
+  box.replaceChildren()
+  if (question(sel)) {
+    box.append(node('div', 'Answer in ' + sel.agent, 'reply-note'))
+    for (const q of sel.questions) {
+      const prompt = node('div', q.text, 'prompt')
+      prompt.dir = 'auto'
+      box.append(prompt)
+      for (const option of q.options || []) {
+        const item = node('div', option, 'choice')
+        item.dir = 'auto'
+        box.append(item)
+      }
+    }
+  } else if (sel) {
+    const blocked = (sel.limited || []).filter(
+      (at) => at > Date.now() - 86400000,
+    )
+    if (blocked.length) {
+      const notice = node(
+        'div',
+        blocked.length +
+          ' × Limit reached · ' +
+          new Date(blocked.at(-1)).toLocaleTimeString(),
+        'reply-note',
+      )
+      notice.title = blocked
+        .map((t) => new Date(t).toLocaleString())
+        .join(' · ')
+      box.append(notice)
+    }
+    for (const a of sel.activities) {
+      const line = node('div', '', 'row')
+      const t = a.end || (sel.state === 'running' ? Date.now() : sel.at)
+      line.append(
+        icon(a.end ? 'done' : sel.state === 'done' ? 'quiet' : sel.state),
+        node('span', a.title),
+        node('time', (Math.max(t - a.start, 0) / 1000).toFixed(1) + 's'),
+      )
+      box.append(line)
+    }
+    if (!sel.activities.length) {
+      const info = [
+        ['clock', sel.start ? 'Started' : 'Last activity', sel.start || sel.at],
+        [sel.state, labels[sel.state], sel.at],
+      ]
+      for (const [kind, label, at] of info) {
+        const line = node('div', '', 'row ' + kind)
+        line.append(
+          icon(kind),
+          node('span', label),
+          node('time', new Date(at).toLocaleTimeString()),
+        )
+        box.append(line)
+      }
+    }
+  } else if (!sel)
+    for (const r of list) {
+      const btn = node('button', '', 'row ' + r.state)
+      btn.dataset.session = r.id
+      btn.title = description(r)
+      btn.append(
+        logo(r.agent),
+        node('bdi', question(r) || title(r), 'name'),
+        node(
+          'bdi',
+          r.title && r.project
+            ? r.project
+            : r.project || r.title
+              ? r.agent
+              : '',
+          'action',
+        ),
+        node('time', rowLabel(r)),
+        icon(r.state, r.state === 'review' ? '#ffbf70' : '#aaa', 13),
+      )
+      btn.onclick = () => refresh(r.id)
+      box.append(btn)
+    }
+  if (!box.children.length)
+    box.append(
+      node('p', activeOnly ? 'No active runs' : 'Waiting for local sessions…'),
+    )
+  if (focus)
+    Array.from(box.children)
+      .find((btn) => btn.dataset.session === focus)
+      ?.focus({ preventScroll: true })
+  box.scrollTop = scroll
+  $('back').replaceChildren(
+    icon(sel ? 'back' : 'list'),
+    sel ? 'All sessions' : activeOnly ? 'Show all' : 'Active only',
+  )
+  $('quiet').replaceChildren(icon('hide'), 'Hide')
+  return { width: 348, height: (plan.length ? 129 : 117) + (question(sel) ? 155 : 31 * Math.min(box.children.length, 5)) }
+}
+// The text stays at its final size while the shell unfolds from the pinned edge.
+function clip(fromWidth, fromHeight, toWidth, toHeight) {
+  const [, r, b, l] = edges,
+    dx = Math.max(0, toWidth - fromWidth),
+    dy = Math.max(0, toHeight - fromHeight)
+  return (
+    'inset(' +
+    (b ? dy : 0) +
+    'px ' +
+    (l ? dx : r ? 0 : dx / 2) +
+    'px ' +
+    (b ? 0 : dy) +
+    'px ' +
+    (r ? dx : l ? 0 : dx / 2) +
+    'px round ' +
+    getComputedStyle(card).borderRadius +
+    ')'
+  )
+}
+// Wait for WebView2's actual viewport, which can trail SetWindowPos by a frame.
+function viewport(size) {
+  return new Promise((resolve) => {
+    const ready = () =>
+      Math.abs(innerWidth - size.width) < 2 &&
+      Math.abs(innerHeight - size.height) < 2
+    if (ready()) return resolve()
+    const done = () => {
+      clearTimeout(timer)
+      window.removeEventListener('resize', check)
+      resolve()
+    }
+    const check = () => {
+      if (ready()) done()
+    }
+    const timer = setTimeout(done, 140)
+    window.addEventListener('resize', check)
+  })
+}
+async function resize(size, mode = 'resize') {
+  const e = await invoke('layout', { ...size, mode })
+  width = size.width
+  height = size.height
+  anchor(e)
+  await viewport(size)
+}
+async function refresh(id = selected) {
+  if (busy) return
+  const changed = selected !== id
+  selected = id
+  const next = draw()
+  if (changed && !reduce.matches)
+    $('rows').animate(
+      [
+        { opacity: 0.25, transform: 'translateY(4px)' },
+        { opacity: 1, transform: 'none' },
+      ],
+      { duration: 155, easing: 'ease-out' },
+    )
+  if (width === next.width && height === next.height) return
+  busy = true
+  try {
+    const grow = height < next.height || width < next.width
+    const mask = clip(
+      Math.min(width, next.width),
+      Math.min(height, next.height),
+      Math.max(width, next.width),
+      Math.max(height, next.height),
+    )
+    if (!grow)
+      await motion(
+        [{ clipPath: clip(width, height, width, height) }, { clipPath: mask }],
+        130,
+      )
+    await resize(next)
+    if (grow)
+      await motion(
+        [{ clipPath: mask }, { clipPath: clip(width, height, width, height) }],
+        190,
+      )
+  } finally {
+    busy = false
+  }
+}
+async function motion(frames, ms) {
+  if (!reduce.matches)
+    await card.animate(frames, {
+      duration: ms,
+      easing: 'cubic-bezier(.21,.78,.25,1)',
+    }).finished
+}
+// Stage both views inside the larger native bounds. Only the shell is
+// clipped, so letters and logos keep their aspect ratio throughout the morph.
+async function toggle(asIcons = mini) {
+  if (busy) return
+  busy = true
+  try {
+    const opening = !expanded
+    if (!opening) {
+      hovering = false
+      clearTimeout(hoverTimer)
+      mini = asIcons
+      localStorage.setItem('compact', mini ? 'icons' : 'rows')
+      selected = ''
+    }
+    const small = drawStack()
+    expanded = true
+    const large = opening ? draw() : { width, height }
+    const canvas = {
+      width: large.width,
+      height: Math.max(large.height, small.height),
+    }
+    const from = opening ? stack : full,
+      to = opening ? full : stack
+    stack.style.width = small.width + 'px'
+    stack.style.height = small.height + 'px'
+    full.style.height = large.height + 'px'
+    if (width !== canvas.width || height !== canvas.height) {
+      card.style.clipPath = clip(width, height, canvas.width, canvas.height)
+      await resize(canvas)
+    }
+    const mask = (size) =>
+      clip(size.width, size.height, canvas.width, canvas.height)
+    const a = mask(small),
+      b = mask(large)
+    card.style.clipPath = ''
+    to.hidden = false
+    if (!reduce.matches) {
+      const duration = opening ? 260 : 205
+      const exit = from.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: duration * 0.42,
+        fill: 'forwards',
+      })
+      const enter = to.animate(
+        [
+          {
+            opacity: 0,
+            transform: 'translateY(' + (edges[2] ? 3 : -3) + 'px)',
+          },
+          { opacity: 1, transform: 'none' },
+        ],
+        {
+          delay: duration * 0.25,
+          duration: duration * 0.75,
+          fill: 'backwards',
+          easing: 'ease-out',
+        },
+      )
+      const shell = card.animate(
+        [{ clipPath: opening ? a : b }, { clipPath: opening ? b : a }],
+        { duration, easing: 'cubic-bezier(.22,.78,.22,1)', fill: 'forwards' },
+      )
+      await Promise.all([shell.finished, enter.finished])
+      card.style.clipPath = opening ? b : a
+      exit.cancel()
+      shell.cancel()
+    }
+    from.hidden = true
+    expanded = opening
+    const next = opening ? large : small
+    if (width !== next.width || height !== next.height) await resize(next)
+    card.style.clipPath = ''
+    stack.style.height = stack.style.width = full.style.height = ''
+    if (opening) hovering = false
+  } finally {
+    busy = false
+  }
+}
+async function drag() {
+  busy = true
+  try {
+    anchor([false, false, false, false])
+    anchor(await invoke('drag', { width, height, reduced: reduce.matches }))
+    if (!expanded) {
+      hovering = false
+      await resize(drawStack())
+    }
+    const [t, r, b, l] = edges
+    if (edges.some(Boolean)) {
+      const squash =
+        'scale(' + (l || r ? 0.92 : 1) + ',' + (t || b ? 0.84 : 1) + ')'
+      await motion(
+        [
+          { transform: 'none' },
+          { transform: squash, offset: 0.2 },
+          { transform: 'none', offset: 0.52 },
+          { transform: 'scale(.99,.975)', offset: 0.74 },
+          { transform: 'none' },
+        ],
+        370,
+      )
+    }
+  } finally {
+    busy = false
+  }
+}
+$('grip').onpointerdown = (e) => {
+  if (!busy && e.button === 0) drag()
+}
+let startPoint = null
+function preview(on) {
+  clearTimeout(hoverTimer)
+  if (!mini || expanded) return
+  hoverTimer = setTimeout(
+    async function apply() {
+      if (expanded || !mini) return
+      if (busy || startPoint) {
+        hoverTimer = setTimeout(apply, 55)
+        return
+      }
+      if (hovering === on) return
+      hovering = on
+      await refresh()
+    },
+    on ? 90 : 160,
+  )
+}
+// The document covers the entire native window even when the shell is clipped.
+document.documentElement.onpointerenter = () => preview(true)
+document.documentElement.onpointerleave = () => preview(false)
+stack.onwheel = (e) => {
+  if (horizontal() && e.deltaY) {
+    stack.scrollLeft += e.deltaY
+    e.preventDefault()
+  }
+}
+stack.onpointerdown = (e) => {
+  if (e.button === 0) {
+    startPoint = [e.screenX, e.screenY]
+    e.target.setPointerCapture(e.pointerId)
+  }
+}
+stack.onpointermove = (e) => {
+  if (!(e.buttons & 1) || !startPoint || busy) return
+  if (Math.hypot(e.screenX - startPoint[0], e.screenY - startPoint[1]) > 3) {
+    startPoint = null
+    drag()
+  }
+}
+stack.onpointerup = stack.onpointercancel = () => {
+  startPoint = null
+}
+$('toggle').onclick = () => toggle()
+$('collapse').onclick = () => toggle(false)
+$('mini').onclick = () => toggle(true)
+$('quiet').onclick = () => invoke('hide')
+$('back').onclick = () => {
+  if (!selected) activeOnly = !activeOnly
+  refresh('')
+}
+window.onkeydown = (e) => {
+  if (e.key === 'Escape' && expanded) selected ? refresh('') : toggle()
+}
+window.resetPosition = async () => {
+  await resize({ width, height }, 'reset')
+  if (!expanded) await resize(drawStack())
+}
+async function poll() {
+  if (busy) return
+  const { rows: next, go: usage } = await invoke('snapshot')
+  if (busy) return
+  go = usage
+  if (JSON.stringify(rows) !== JSON.stringify(next)) {
+    rows = next
+    await refresh(current() ? selected : '')
+  } else {
+    if (!expanded) {
+      const active = rows.filter(isLive)
+      Array.from(stack.children).forEach((btn, i) => {
+        if (active[i]?.state === 'running')
+          btn.lastChild.textContent = clock(active[i])
+      })
+      return
+    }
+    if (selected) $('timer').textContent = clock(current())
+    drawUsage(current())
+    if (!selected) {
+      const count = visible().length
+      $('timer').textContent = $('usage').children.length ? '' :
+        count + (count === 1 ? ' session' : ' sessions')
+    }
+    if (expanded && selected) {
+      const acts = current()?.activities || []
+      document.querySelectorAll('.row time').forEach((el, i) => {
+        const a = acts[i]
+        if (a && !a.end && current().state === 'running')
+          el.textContent = (Math.max(0, Date.now() - a.start) / 1000).toFixed(1) + 's'
+      })
+    }
+    if (expanded && !selected) {
+      const list = visible()
+      document.querySelectorAll('.row time').forEach((el, i) => {
+        if (list[i]) el.textContent = rowLabel(list[i])
+      })
+    }
+  }
+}
+async function boot() {
+  const initial = await invoke('snapshot')
+  rows = initial.rows
+  go = initial.go
+  await resize(draw(), 'restore')
+  const size = drawStack()
+  if (size.width !== width || size.height !== height) await resize(size)
+}
+boot().then(() => setInterval(poll, 1000))

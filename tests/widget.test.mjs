@@ -1,0 +1,225 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+
+const html = readFileSync(
+  new URL('../desktop/ui/index.html', import.meta.url),
+  'utf8',
+)
+const source = readFileSync(
+  new URL('../desktop/ui/perch.js', import.meta.url),
+  'utf8',
+)
+class Element {
+  get lastChild() { return this.children.at(-1) }
+  children = []
+  dataset = {}
+  style = { setProperty(key, value) { this[key] = value } }
+  classList = {
+    toggle: (name, on) => {
+      this[name] = on
+    },
+  }
+  setAttribute(name, value) {
+    this[name] = value
+  }
+  append(...nodes) {
+    this.children.push(...nodes)
+  }
+  replaceChildren(...nodes) {
+    this.children = nodes
+  }
+  insertBefore(node, before) {
+    node.remove()
+    this.children.splice(
+      before ? this.children.indexOf(before) : this.children.length,
+      0,
+      node,
+    )
+    node.parent = this
+  }
+  remove() {
+    if (this.parent)
+      this.parent.children = this.parent.children.filter((n) => n !== this)
+  }
+  matches() { return false }
+  getBoundingClientRect() { return { left: 0 } }
+  animate() {
+    return { finished: Promise.resolve(), cancel() {} }
+  }
+}
+async function boot(rows, reduce = false, edges = [false, true, false, false], go = []) {
+  const ids = {}
+  for (const [, id, hidden] of html.matchAll(/id="([^"]+)"( hidden)?/g)) {
+    ids[id] = new Element()
+    ids[id].hidden = !!hidden
+  }
+  const layouts = []
+  const context = {
+    clearTimeout,
+    setTimeout,
+    document: {
+      documentElement: new Element(),
+      querySelectorAll(selector) {
+        assert.equal(selector, '.row time')
+        return ids.rows.children.flatMap((row) => row.children.filter((el) => el.tag === 'time'))
+      },
+      getElementById: (id) => ids[id],
+      createElement: (tag) => Object.assign(new Element(), { tag }),
+      createElementNS: () => new Element(),
+    },
+    localStorage: { getItem() {}, setItem() {} },
+    matchMedia: () => ({ matches: reduce }),
+    getComputedStyle: () => ({ borderRadius: '18px' }),
+    setInterval(fn) {
+      context.tick = fn
+    },
+    window: {
+      __TAURI__: {
+        core: {
+          invoke: async (name, size) => {
+            if (name === 'snapshot') return context.snapshot ? context.snapshot() : structuredClone({ rows, go })
+            if (name === 'reply_choice' || name === 'show_opencode') return context.action(name, size)
+            layouts.push(size)
+            context.innerWidth = size.width
+            context.innerHeight = size.height
+            return edges
+          },
+        },
+      },
+    },
+  }
+  vm.runInNewContext(source, context)
+  await new Promise((resolve) => setImmediate(resolve))
+  return { ids, layouts, context }
+}
+const run = (id, state = 'running') => ({
+  id,
+  agent: 'Codex Desktop',
+  state,
+  title: 'Thread ' + id,
+  start: Date.now() - 2000,
+  activities: [],
+})
+test('compact shows one row per active chat, including two in the same agent', async () => {
+  const rows = [run('a', 'review'), run('b'), run('c'), run('d', 'done')]
+  const { ids, layouts, context } = await boot(rows)
+  assert.equal(layouts.at(-1).height, 94)
+  assert.equal(ids.stack.children.length, 3)
+  assert.equal(ids.stack.children[0].children[2].textContent, 'Review')
+  assert.equal(ids.stack.children[2].children[1].textContent, 'Thread c')
+  const ring = ids.stack.children[2].children[0]
+  rows.splice(0, 1)
+  await context.tick()
+  assert.equal(ids.stack.children[1].children[0], ring)
+  await ids.stack.children[0].onclick()
+  assert.equal(ids.full.hidden, false)
+  assert.equal(ids.panel.hidden, false)
+  assert.equal(ids.rows.children.length, 3)
+  ids.back.onclick()
+  assert.equal(ids.rows.children.length, 2)
+})
+test('icon mode has a small native footprint and keeps overflow scrollable', async () => {
+  for (const reduce of [false, true]) {
+    const { ids, layouts } = await boot(
+      Array.from({ length: 40 }, (_, i) => run(String(i))),
+      reduce,
+    )
+    await ids.stack.children[0].onclick()
+    assert.equal(ids.rows.children.length, 40)
+    await ids.mini.onclick()
+    assert.equal(ids.stack.icons, true)
+    assert.equal(ids.stack.children.length, 40)
+    assert.equal(layouts.at(-1).width, 36)
+    assert.equal(layouts.at(-1).height, 244)
+    await ids.stack.children[0].onclick()
+    await ids.collapse.onclick()
+    assert.equal(layouts.at(-1).width, 156)
+    assert.equal(
+      layouts
+        .slice(-4)
+        .map((l) => l.width)
+        .join(','),
+      '348,36,348,156',
+    )
+  }
+})
+
+test('steps belong to the selected session and never appear in overview', async () => {
+  const planned = {
+    ...run('plan'),
+    steps: ['completed', 'in_progress', 'pending'],
+  }
+  const { ids, context } = await boot([planned, run('other')])
+  await ids.stack.children[0].onclick()
+  assert.equal(ids.track.hidden, true)
+  await ids.rows.children[0].onclick()
+  assert.equal(ids.track.hidden, false)
+  assert.equal(ids.track.children.length, 3)
+  assert.equal(ids.track.children[0].className, 'completed')
+  assert.equal(ids.track.children[1].className, 'in_progress')
+  assert.equal(ids.track.title, '1 of 3 steps completed')
+  await context.refresh('')
+  assert.equal(ids.track.hidden, true)
+  await ids.rows.children[1].onclick()
+  assert.equal(ids.track.hidden, true)
+  assert.equal(ids.track.children.length, 0)
+})
+
+test('pending questions open directly from a compact logo, clear after reply and stay plain text', async () => {
+  const q = run('asking', 'review')
+  q.questions = [{ text: 'کدام پروژه؟', options: ['<b>A</b>', 'B'] }]
+  const { ids, context } = await boot([q])
+  assert.match(ids.stack.children[0].className, /asking/)
+  assert.equal(
+    ids.stack.children[0].children[1].textContent,
+    q.questions[0].text,
+  )
+  await ids.stack.children[0].onclick()
+  assert.equal(ids.rows.children[1].textContent, 'کدام پروژه؟')
+  assert.equal(ids.rows.children[1].dir, 'auto')
+  assert.equal(ids.rows.children[2].textContent, '<b>A</b>')
+  q.questions = []
+  q.state = 'running'
+  await context.tick()
+  assert.ok(!ids.rows.children.some((el) => el.className === 'prompt'))
+})
+
+test('top and bottom dock horizontally, hover peeks then restores icons', async () => {
+  for (const top of [true, false]) {
+    const { ids, layouts, context } = await boot([run('one'), run('two')], true, [
+      top,
+      false,
+      !top,
+      false,
+    ])
+    await ids.stack.children[0].onclick()
+    await ids.mini.onclick()
+    assert.equal(layouts.at(-1).width, 66)
+    assert.equal(layouts.at(-1).height, 34)
+    context.document.documentElement.onpointerenter()
+    await new Promise((r) => setTimeout(r, 180))
+    assert.equal(layouts.at(-1).width, 312)
+    context.document.documentElement.onpointerleave()
+    await new Promise((r) => setTimeout(r, 230))
+    assert.equal(layouts.at(-1).width, 66)
+  }
+})
+test('only unexpired quota readings are shown', async () => {
+  const row = run('one')
+  row.quotas = [
+    {
+      minutes: 300,
+      left: 71,
+      reset: Date.now() / 1000 + 600,
+      observed: Date.now(),
+    },
+    { minutes: 10080, left: 30, reset: 1, observed: 0 },
+  ]
+  const { ids } = await boot([row])
+  await ids.stack.children[0].onclick()
+  assert.equal(ids.usage.children.length, 1)
+  assert.match(ids.usage.children[0].title, /5h · 71%/)
+  assert.doesNotMatch(ids.usage.children[0].title, /7d/)
+})
