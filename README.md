@@ -1,5 +1,36 @@
 # Perch
 
+**English** | [فارسی](README.fa.md)
+
+## What is Perch?
+
+Perch is a small, always-on-top Windows widget that watches your local AI coding-agent sessions from one slim strip at the edge of your screen — a desktop companion for developers using Codex, Claude Code, OpenCode or ChatGPT, so you can see what is running, what is waiting for your answer, and what has finished, without switching back to each agent app.
+
+It comes in two forms:
+
+| Form | Version | Needs OpenCode Desktop? | How to get it |
+| --- | --- | --- | --- |
+| Standalone desktop widget | 0.4.2 | No — runs on its own | `Perch-0.4.2-windows-x64.exe` from [GitHub Releases](https://github.com/sma-abyar/Perch/releases/tag/v0.4.2), or run `dist/Perch.exe` from this checkout |
+| OpenCode (Rune) plugin | 0.2.1 | Yes | `perch-0.2.1.zip` (see [Install](#calibrated-installation-from-the-checkout-windows-powershell-7) below) |
+
+## What it does
+
+- **Watches your agents:** Codex (including Codex inside ChatGPT Desktop) and Codex CLI, Claude Code, OpenCode Desktop, and visible ChatGPT windows. Each session shows as a compact row or status ring — running, waiting for a review, finished, or limit reached.
+- **Shows pending questions and permissions:** when an agent asks a structured question or requests a permission, Perch surfaces it on the widget instead of leaving it buried in the source app.
+- **Answers from the widget where supported:** OpenCode forms with predefined choices can be answered right in Perch, and OpenCode permissions can be allowed once or denied after confirmation. Perch never saves permission rules. Codex, Claude Code and terminal sessions are answered in their original app — Perch opens the matching window or thread for you.
+- **Shows usage limits:** the header rings show remaining OpenCode Go / Codex allowance (five-hour and weekly windows) where the source reports it.
+- **Docks out of the way:** drag the strip to any screen edge to dock it flush, collapse it to rows or icons-only, hide it to the tray, and reset or quit from the tray menu. Your position and compact choice are remembered.
+- **Private by design:** Perch reads local logs and local services on your machine only. It shows chat titles, project names and status metadata — never raw transcripts, commands or tool results — and sends nothing to a remote endpoint.
+
+## Get it and run it
+
+- **Standalone widget:** download `Perch-0.4.2-windows-x64.exe` from the [v0.4.2 release](https://github.com/sma-abyar/Perch/releases/tag/v0.4.2) (or run `dist/Perch.exe` from this checkout) and double-click it. There is no installer: the executable is portable, so running it is installing it, and it creates no Start Menu shortcut or uninstall entry. It needs Windows 10/11 and the WebView2 runtime. Only one instance runs at a time; launching it again shows a hidden widget.
+- **OpenCode plugin:** unpack `perch-0.2.1.zip` into the OpenCode Desktop plugin folder and restart OpenCode Desktop — full steps under [Install](#install) below. The plugin starts hidden; open it with **Perch: Show / Hide Perch** from the command palette.
+
+## Remove the standalone app
+
+Quit Perch from the tray menu, then delete the `.exe` and the `%LOCALAPPDATA%\app.perch.island` folder (which only holds the saved dock position). That is the whole uninstall — there is no installer to run. Plugin removal is covered under [Uninstall](#uninstall) below.
+
 ## Standalone Windows widget · 0.4.2
 
 Run **dist/Perch.exe** or [build it from source](desktop/README.md). Click the slim strip at the top of the screen to see agent sessions. Use **Collapse** for compact rows or **Icons** for status rings alone. Drag a logo to dock. Use the tray menu to reset, hide or quit.

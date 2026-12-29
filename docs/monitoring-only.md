@@ -1,6 +1,6 @@
 # Monitoring-only build
 
-`dist/perch-0.1.0-monitor-only.zip` is the windows-only variant for monitoring without any write capability.
+`dist/perch-0.2.1-monitor-only.zip` is the windows-only variant for monitoring without any write capability.
 
 What changes from the normal archive:
 
