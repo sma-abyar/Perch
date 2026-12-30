@@ -12,7 +12,7 @@ Perch برای توسعه‌دهندگانی ساخته شده که با Codex،
 
 | نسخه | ورژن | نیازمند OpenCode Desktop است؟ | روش دریافت |
 | --- | --- | --- | --- |
-| ویجت مستقل دسکتاپ | 0.4.2 | نه، به‌تنهایی اجرا می‌شود | فایل `Perch-0.4.2-windows-x64.exe` از صفحه [GitHub Releases](https://github.com/sma-abyar/Perch/releases/tag/v0.4.2) یا اجرای `dist/Perch.exe` از داخل این پروژه |
+| ویجت مستقل دسکتاپ | 0.4.3 | نه، به‌تنهایی اجرا می‌شود | فایل `Perch-0.4.3-windows-x64.exe` از صفحه [GitHub Releases](https://github.com/sma-abyar/Perch/releases/tag/v0.4.3) یا اجرای `dist/Perch.exe` از داخل این پروژه |
 | پلاگین OpenCode (Rune) | 0.2.1 | بله | فایل `perch-0.2.1.zip` (مراحل نصب در README انگلیسی، بخش Install) |
 
 ## چه کار می‌کند؟
@@ -26,7 +26,7 @@ Perch برای توسعه‌دهندگانی ساخته شده که با Codex،
 
 ## دانلود و اجرا
 
-- **نسخه مستقل:** فایل `Perch-0.4.2-windows-x64.exe` را از [صفحه انتشار v0.4.2 در گیت‌هاب](https://github.com/sma-abyar/Perch/releases/tag/v0.4.2) دانلود کنید (یا `dist/Perch.exe` را از این پروژه اجرا کنید) و دوبار روی آن کلیک کنید. این نسخه نصب‌کننده ندارد و portable است: اجراکردن آن یعنی نصب‌شدن، و میانبر منوی استارت یا ورودی حذف (uninstall) ساخته نمی‌شود. نیازمند Windows 10/11 و WebView2 runtime است. فقط یک نمونه از آن در هر لحظه اجرا می‌شود؛ اجرای دوباره آن، ویجت پنهان را نشان می‌دهد.
+- **نسخه مستقل:** فایل `Perch-0.4.3-windows-x64.exe` را از [صفحه انتشار v0.4.3 در گیت‌هاب](https://github.com/sma-abyar/Perch/releases/tag/v0.4.3) دانلود کنید (یا `dist/Perch.exe` را از این پروژه اجرا کنید) و دوبار روی آن کلیک کنید. این نسخه نصب‌کننده ندارد و portable است: اجراکردن آن یعنی نصب‌شدن، و میانبر منوی استارت یا ورودی حذف (uninstall) ساخته نمی‌شود. نیازمند Windows 10/11 و WebView2 runtime است. فقط یک نمونه از آن در هر لحظه اجرا می‌شود؛ اجرای دوباره آن، ویجت پنهان را نشان می‌دهد.
 - **پلاگین OpenCode:** فایل `perch-0.2.1.zip` را در پوشه پلاگین OpenCode Desktop از حالت فشرده خارج کنید و OpenCode Desktop را دوباره راه‌اندازی کنید؛ مراحل کامل در بخش Install در [README انگلیسی](README.md#install) است. پلاگین به‌صورت مخفی شروع می‌شود؛ برای باز کردنش از Command Palette دستور **Perch: Show / Hide Perch** را اجرا کنید.
 
 ## حذف برنامه

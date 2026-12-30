@@ -10,7 +10,7 @@ It comes in two forms:
 
 | Form | Version | Needs OpenCode Desktop? | How to get it |
 | --- | --- | --- | --- |
-| Standalone desktop widget | 0.4.2 | No — runs on its own | `Perch-0.4.2-windows-x64.exe` from [GitHub Releases](https://github.com/sma-abyar/Perch/releases/tag/v0.4.2), or run `dist/Perch.exe` from this checkout |
+| Standalone desktop widget | 0.4.3 | No — runs on its own | `Perch-0.4.3-windows-x64.exe` from [GitHub Releases](https://github.com/sma-abyar/Perch/releases/tag/v0.4.3), or run `dist/Perch.exe` from this checkout |
 | OpenCode (Rune) plugin | 0.2.1 | Yes | `perch-0.2.1.zip` (see [Install](#calibrated-installation-from-the-checkout-windows-powershell-7) below) |
 
 ## What it does
@@ -24,14 +24,14 @@ It comes in two forms:
 
 ## Get it and run it
 
-- **Standalone widget:** download `Perch-0.4.2-windows-x64.exe` from the [v0.4.2 release](https://github.com/sma-abyar/Perch/releases/tag/v0.4.2) (or run `dist/Perch.exe` from this checkout) and double-click it. There is no installer: the executable is portable, so running it is installing it, and it creates no Start Menu shortcut or uninstall entry. It needs Windows 10/11 and the WebView2 runtime. Only one instance runs at a time; launching it again shows a hidden widget.
+- **Standalone widget:** download `Perch-0.4.3-windows-x64.exe` from the [v0.4.3 release](https://github.com/sma-abyar/Perch/releases/tag/v0.4.3) (or run `dist/Perch.exe` from this checkout) and double-click it. There is no installer: the executable is portable, so running it is installing it, and it creates no Start Menu shortcut or uninstall entry. It needs Windows 10/11 and the WebView2 runtime. Only one instance runs at a time; launching it again shows a hidden widget.
 - **OpenCode plugin:** unpack `perch-0.2.1.zip` into the OpenCode Desktop plugin folder and restart OpenCode Desktop — full steps under [Install](#install) below. The plugin starts hidden; open it with **Perch: Show / Hide Perch** from the command palette.
 
 ## Remove the standalone app
 
 Quit Perch from the tray menu, then delete the `.exe` and the `%LOCALAPPDATA%\app.perch.island` folder (which only holds the saved dock position). That is the whole uninstall — there is no installer to run. Plugin removal is covered under [Uninstall](#uninstall) below.
 
-## Standalone Windows widget · 0.4.2
+## Standalone Windows widget · 0.4.3
 
 Run **dist/Perch.exe** or [build it from source](desktop/README.md). Click the slim strip at the top of the screen to see agent sessions. Use **Collapse** for compact rows or **Icons** for status rings alone. Drag a logo to dock. Use the tray menu to reset, hide or quit.
 
@@ -166,7 +166,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
 - `node scripts/validate.mjs` validates `plugin/plugin.toml` against the pinned contract 1.21 schema in `schemas/plugin.schema.json`.
 - `scripts/package.ps1` validates manifests, rejects forbidden files (`.cjs`, native binaries, Node runtime files, tests, credentials), builds `dist/perch-0.2.1.zip` and `dist/perch-0.2.1-monitor-only.zip`, and writes `.sha256` files.
 - CI (`.github/workflows/ci.yml`) runs tests, schema validation, synthetic measurement and packaging on Windows; it does not publish a release.
-- Releases (`.github/workflows/release.yml`) publish on a `v*` tag push (or manual dispatch with that tag, e.g. `git tag v0.4.2 && git push origin v0.4.2`; the tag must match `desktop/Cargo.toml`): `Perch-<app>-windows-x64.exe`, `perch-plugin-<plugin>.zip`, `perch-plugin-<plugin>-monitor-only.zip` and matching `.sha256` files. The standalone desktop app is Windows-only; on Linux the cross-platform plugin archives are the supported install.
+- Releases (`.github/workflows/release.yml`) publish on a `v*` tag push (or manual dispatch with that tag, e.g. `git tag v0.4.3 && git push origin v0.4.3`; the tag must match `desktop/Cargo.toml`): `Perch-<app>-windows-x64.exe`, `perch-plugin-<plugin>.zip`, `perch-plugin-<plugin>-monitor-only.zip` and matching `.sha256` files. The standalone desktop app is Windows-only; on Linux the cross-platform plugin archives are the supported install.
 
 ## Uninstall
 
