@@ -2,7 +2,7 @@
 mod config;
 #[cfg(test)]
 mod tests;
-pub(crate) use config::configure;
+pub(crate) use config::{configure, is_installed};
 
 use crate::{questions::Question as Prompt, Row};
 use serde::{Deserialize, Serialize};

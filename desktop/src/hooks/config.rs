@@ -143,6 +143,15 @@ pub(super) fn update(path: &Path, provider: &str, exe: &Path, install: bool) -> 
     Ok(())
 }
 
+pub(crate) fn is_installed(provider: &str) -> bool {
+    let Some(p) = path(provider) else {
+        return false;
+    };
+    fs::read_to_string(p)
+        .map(|s| s.contains(&format!("--perch-hook {provider}")))
+        .unwrap_or(false)
+}
+
 pub(crate) fn configure(provider: &str, install: bool) {
     use windows::{
         core::HSTRING,

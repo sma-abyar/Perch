@@ -272,6 +272,14 @@ fn main() {
                 CheckMenuItemBuilder::with_id("autostart-toggle", "Start with Windows")
                     .checked(app.autolaunch().is_enabled().unwrap_or(false))
                     .build(app)?;
+            let codex_hooks_item =
+                CheckMenuItemBuilder::with_id("codex-hooks", "Codex hooks")
+                    .checked(hooks::is_installed("codex"))
+                    .build(app)?;
+            let claude_hooks_item =
+                CheckMenuItemBuilder::with_id("claude-hooks", "Claude hooks")
+                    .checked(hooks::is_installed("claude"))
+                    .build(app)?;
             let shortcut_path = app
                 .path()
                 .app_local_data_dir()
@@ -308,10 +316,8 @@ fn main() {
                         .map_err(|e| e.to_string())?,
                 )
                 .separator()
-                .text("codex-add", "Install / update Codex hooks…")
-                .text("codex-remove", "Remove Codex hooks…")
-                .text("claude-add", "Install / update Claude Code hooks…")
-                .text("claude-remove", "Remove Claude Code hooks…")
+                .item(&codex_hooks_item)
+                .item(&claude_hooks_item)
                 .separator()
                 .text("quit", "Quit Perch")
                 .build()?;
@@ -337,6 +343,8 @@ fn main() {
                     let toggle_item = notify_toggle.clone();
                     let sound_item = notify_sound.clone();
                     let autostart_item_menu = autostart_item.clone();
+                    let codex_hooks_menu = codex_hooks_item.clone();
+                    let claude_hooks_menu = claude_hooks_item.clone();
                     let hotkey_menu = hotkey.clone();
                     let shortcut_path_menu = shortcut_path.clone();
                     let shortcut_label_item = shortcut_item.clone();
@@ -387,10 +395,16 @@ fn main() {
                             };
                             let _ = sound_item.set_checked(on);
                         }
-                        "codex-add" => hooks::configure("codex", true),
-                        "codex-remove" => hooks::configure("codex", false),
-                        "claude-add" => hooks::configure("claude", true),
-                        "claude-remove" => hooks::configure("claude", false),
+                        "codex-hooks" => {
+                            hooks::configure("codex", !hooks::is_installed("codex"));
+                            let _ =
+                                codex_hooks_menu.set_checked(hooks::is_installed("codex"));
+                        }
+                        "claude-hooks" => {
+                            hooks::configure("claude", !hooks::is_installed("claude"));
+                            let _ =
+                                claude_hooks_menu.set_checked(hooks::is_installed("claude"));
+                        }
                         "reset" => {
                             disarm_autostart(a);
                             if let Some(w) = a.get_webview_window("main") {
