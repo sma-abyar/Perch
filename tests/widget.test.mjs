@@ -675,6 +675,25 @@ test('waiting time without a source time is shown as an observed minimum', async
   assert.equal(ids.timer.textContent, '≥<1m')
 })
 
+test('global shortcut opens the oldest request from collapsed, or the overview when empty', async () => {
+  const rows = [
+    {...run('a', 'review'), questions: [{call: 'a1', text: 'First?'}]},
+    {...run('b', 'review'), questions: [{call: 'b1', text: 'Second?'}]},
+  ]
+  const {ids, context} = await boot(rows)
+  await context.window.__perchHotkey()
+  assert.equal(ids.full.hidden, false)
+  assert.equal(ids.caption.textContent, 'Thread a')
+  assert.equal(ids.qlabel.textContent, '2 pending · 1 of 2')
+  await context.window.__perchHotkey()
+  assert.equal(ids.full.hidden, true)
+
+  const empty = await boot([run('c')])
+  await empty.context.window.__perchHotkey()
+  assert.equal(empty.ids.full.hidden, false)
+  assert.equal(empty.ids.queue.hidden, true)
+})
+
 test('changing one OpenCode form invalidates only that selection and its stale send button', async () => {
   const questions = ['a','b'].map(form => ({form, revision:1, text:'Pick', options:['Yes','No']}))
   const row = {...run('s','review'),agent:'OpenCode',questions}

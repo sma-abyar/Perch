@@ -6,13 +6,14 @@ mod hooks;
 mod notify;
 mod opencode_events;
 mod questions;
+mod shortcut;
 use std::{
     sync::{Arc, Mutex},
     thread,
     time::Duration,
 };
 use tauri::{
-    menu::{CheckMenuItemBuilder, MenuBuilder},
+    menu::{CheckMenuItemBuilder, MenuBuilder, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager,
 };
@@ -233,6 +234,23 @@ fn main() {
             dock::drag
         ])
         .setup(move |app| {
+            let shortcut_path = app
+                .path()
+                .app_local_data_dir()
+                .unwrap_or_default()
+                .join("shortcut.txt");
+            let preset = shortcut::load_preset(&shortcut_path);
+            let hotkey = Arc::new(shortcut::Shortcut::start(app.handle().clone(), preset));
+            let shortcut_item = MenuItem::with_id(
+                app,
+                "shortcut",
+                format!(
+                    "Global shortcut: {} (click to change)",
+                    shortcut::PRESETS[preset].0
+                ),
+                true,
+                None::<&str>,
+            )?;
             let notify_toggle = CheckMenuItemBuilder::with_id("notify-toggle", "Notifications")
                 .checked(true)
                 .build(app)?;
@@ -245,6 +263,7 @@ fn main() {
                 .separator()
                 .item(&notify_toggle)
                 .item(&notify_sound)
+                .item(&shortcut_item)
                 .separator()
                 .text("codex-add", "Install / update Codex hooks…")
                 .text("codex-remove", "Remove Codex hooks…")
@@ -274,8 +293,22 @@ fn main() {
                     let state = notifier.clone();
                     let toggle_item = notify_toggle.clone();
                     let sound_item = notify_sound.clone();
+                    let hotkey_menu = hotkey.clone();
+                    let shortcut_path_menu = shortcut_path.clone();
+                    let shortcut_label_item = shortcut_item.clone();
                     move |a, e| match e.id.as_ref() {
-                        "quit" => a.exit(0),
+                        "quit" => {
+                            hotkey_menu.stop();
+                            a.exit(0)
+                        }
+                        "shortcut" => {
+                            let next = hotkey_menu.cycle();
+                            shortcut::save_preset(&shortcut_path_menu, next);
+                            let _ = shortcut_label_item.set_text(format!(
+                                "Global shortcut: {} (click to change)",
+                                shortcut::PRESETS[next].0
+                            ));
+                        }
                         "toggle" => toggle(a),
                         "notify-toggle" => {
                             let on = {

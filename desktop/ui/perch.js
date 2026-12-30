@@ -295,6 +295,19 @@ window.__perchOpenItem = async (key) => {
     await toggle()
   } else await refresh(item?.row.id || '')
 }
+window.__perchHotkey = async () => {
+  const items = pendingItems()
+  if (!expanded) {
+    openItem = items[0]?.key || ''
+    selected = items[0]?.row.id || ''
+    await toggle()
+  } else if (!items.length) await refresh('')
+  else if (openItem === items[0].key && selected === items[0].row.id) await toggle()
+  else {
+    openItem = items[0].key
+    await refresh(items[0].row.id)
+  }
+}
 function waitLabel(item) {
   const since = item.fields[0].since || pendingSince.get(item.key)
   if (!since) return ''
