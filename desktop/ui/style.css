@@ -362,7 +362,6 @@ main:not(.top, .right, .bottom, .left) #stack:has(> .tile:only-child) {
   gap: 7px;
   font-size: 12px;
   cursor: pointer;
-  box-shadow: inset 3px 0 0 var(--proj, transparent);
 }
 .proj-dot {
   width: 7px;
