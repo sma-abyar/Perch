@@ -21,6 +21,9 @@ pub(crate) struct Question {
     pub(crate) source: Option<Value>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) description: String,
+    // Registration time (ms) when the source reported it; 0 means Perch
+    // only observed the request locally, so waits are shown as a minimum.
+    pub(crate) since: i64,
     #[serde(skip)]
     index: usize,
     #[serde(skip)]
@@ -32,11 +35,12 @@ pub(crate) struct Question {
 }
 
 impl Question {
-    pub(crate) fn notice(call: &str, review: Option<&'static str>, text: &str) -> Self {
+    pub(crate) fn notice(call: &str, review: Option<&'static str>, text: &str, since: i64) -> Self {
         Self {
             call: call.into(),
             review,
             text: text.into(),
+            since,
             ..Default::default()
         }
     }
@@ -54,7 +58,16 @@ fn label(v: &Value) -> Option<String> {
         .map(|s| s.chars().take(1500).collect())
 }
 
-fn add(list: &mut Vec<Question>, call: &str, data: &Value, asynchronous: bool) {
+fn item_time(item: &Value) -> i64 {
+    item["time"]["created"]
+        .as_i64()
+        .or_else(|| item["createdAt"].as_i64())
+        .or_else(|| item["created"].as_i64())
+        .filter(|at| *at > 0)
+        .unwrap_or(0)
+}
+
+fn add(list: &mut Vec<Question>, call: &str, data: &Value, asynchronous: bool, since: i64) {
     if call.is_empty() || list.iter().any(|q| q.call == call) {
         return;
     }
@@ -97,6 +110,7 @@ fn add(list: &mut Vec<Question>, call: &str, data: &Value, asynchronous: bool) {
                 .collect(),
             index,
             asynchronous,
+            since,
             text,
             options,
             hints,
@@ -110,7 +124,7 @@ pub(crate) fn forms(data: &Value) -> Vec<Question> {
     for item in data["data"].as_array().into_iter().flatten() {
         if let Some(id) = item["id"].as_str() {
             let before = list.len();
-            add(&mut list, id, item, false);
+            add(&mut list, id, item, false, item_time(item));
             if let Some(fields) = choice_fields(item) {
                 if list.len() - before != fields.len() {
                     continue;
@@ -169,6 +183,7 @@ pub(crate) fn permission(item: &Value) -> Option<Question> {
             format!("Allow {}?", action.replace('_', " "))
         },
         description,
+        since: item_time(item),
         options: if actionable {
             vec!["Allow once".into(), "Deny".into()]
         } else {
@@ -273,11 +288,19 @@ pub(crate) fn answers(form: &Value, picks: &[Vec<usize>]) -> Option<Value> {
     Some(serde_json::json!({"answer":answer}))
 }
 
-fn review(list: &mut Vec<Question>, id: &str, kind: &'static str, text: &str, reason: &Value) {
+fn review(
+    list: &mut Vec<Question>,
+    id: &str,
+    kind: &'static str,
+    text: &str,
+    reason: &Value,
+    since: i64,
+) {
     if !id.is_empty() && !list.iter().any(|q| q.call == id) {
         list.push(Question {
             call: id.into(),
             review: Some(kind),
+            since,
             text: text.into(),
             description: reason
                 .as_str()
@@ -322,17 +345,22 @@ fn reply(list: &mut Vec<Question>, text: &str) {
     }
 }
 
-fn check_source(list: &mut Vec<Question>) {
+fn check_source(list: &mut Vec<Question>, since: i64) {
     if !list.iter().any(|q| q.review == Some("Check")) {
         list.push(Question::notice(
             "",
             Some("Check"),
             "Check Codex for a pending request",
+            since,
         ));
     }
 }
 
 pub(crate) fn observe(list: &mut Vec<Question>, v: &Value, claude: bool) {
+    observe_at(list, v, claude, 0);
+}
+
+pub(crate) fn observe_at(list: &mut Vec<Question>, v: &Value, claude: bool, at: i64) {
     let p = &v["payload"];
     if claude {
         let parts = v["message"]["content"].as_array();
@@ -345,12 +373,19 @@ pub(crate) fn observe(list: &mut Vec<Question>, v: &Value, claude: bool) {
             match part["type"].as_str() {
                 Some("tool_use") if part["name"] == "AskUserQuestion" => {
                     if let Some(id) = part["id"].as_str() {
-                        add(list, id, &part["input"], false)
+                        add(list, id, &part["input"], false, at)
                     }
                 }
                 Some("tool_use") if part["name"] == "ExitPlanMode" => {
                     if let Some(id) = part["id"].as_str() {
-                        review(list, id, "Plan", "Review plan in Claude Code", &Value::Null)
+                        review(
+                            list,
+                            id,
+                            "Plan",
+                            "Review plan in Claude Code",
+                            &Value::Null,
+                            at,
+                        )
                     }
                 }
                 Some("tool_result") => finish(list, &part["tool_use_id"], false),
@@ -373,7 +408,7 @@ pub(crate) fn observe(list: &mut Vec<Question>, v: &Value, claude: bool) {
                 .or_else(|| p["approval_id"].as_str())
                 .filter(|s| !s.is_empty())
             else {
-                check_source(list);
+                check_source(list, at);
                 return;
             };
             let text = match p["type"].as_str() {
@@ -381,7 +416,7 @@ pub(crate) fn observe(list: &mut Vec<Question>, v: &Value, claude: bool) {
                 Some("apply_patch_approval_request") => "Review file changes in Codex",
                 _ => "Review permissions in Codex",
             };
-            review(list, id, "Permission", text, &p["reason"]);
+            review(list, id, "Permission", text, &p["reason"], at);
             if let Some(alias) = p["approval_id"].as_str() {
                 if let Some(q) = list.iter_mut().find(|q| q.call == id) {
                     q.approval_id = Some(alias.into());
@@ -404,9 +439,9 @@ pub(crate) fn observe(list: &mut Vec<Question>, v: &Value, claude: bool) {
         }
         (Some("event_msg"), Some("request_user_input")) => {
             if let Some(id) = p["call_id"].as_str().filter(|s| !s.is_empty()) {
-                add(list, id, p, false);
+                add(list, id, p, false, at);
             } else {
-                check_source(list);
+                check_source(list, at);
             }
         }
         (
@@ -439,6 +474,7 @@ pub(crate) fn observe(list: &mut Vec<Question>, v: &Value, claude: bool) {
                         "Permission",
                         "Review permissions in Codex",
                         &parsed.as_ref().unwrap_or(raw)["reason"],
+                        at,
                     );
                     return;
                 }
@@ -447,6 +483,7 @@ pub(crate) fn observe(list: &mut Vec<Question>, v: &Value, claude: bool) {
                     id,
                     parsed.as_ref().unwrap_or(raw),
                     p["name"] == "request_user_input_async",
+                    at,
                 )
             }
         }
@@ -594,6 +631,15 @@ mod tests {
             false,
         );
         assert!(list.is_empty());
+    }
+    #[test]
+    fn waiting_time_keeps_first_registration_and_ignores_replays() {
+        let mut list = vec![];
+        let ev = json!({"type":"event_msg","payload":{"type":"exec_approval_request","call_id":"c1","reason":"why"}});
+        observe_at(&mut list, &ev, false, 1000);
+        observe_at(&mut list, &ev, false, 9000);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].since, 1000);
     }
     #[test]
     fn codex_approval_waits_for_matching_tool() {

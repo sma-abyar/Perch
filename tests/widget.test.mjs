@@ -660,6 +660,21 @@ test('pending queue counts each request, opens oldest first, and cycles only on 
   assert.equal(ids.caption.textContent, 'Thread a')
 })
 
+test('waiting time uses the request time separately from session runtime', async () => {
+  const row = {...run('wait', 'review'), start: Date.now() - 3600000,
+    questions: [{call: 'w1', text: 'Pick?', since: Date.now() - 120000}]}
+  const {ids} = await boot([row])
+  await ids.stack.children[0].onclick()
+  assert.equal(ids.timer.textContent, '2m')
+})
+
+test('waiting time without a source time is shown as an observed minimum', async () => {
+  const row = {...run('wait', 'review'), questions: [{call: 'w1', text: 'Pick?'}]}
+  const {ids} = await boot([row])
+  await ids.stack.children[0].onclick()
+  assert.equal(ids.timer.textContent, '≥<1m')
+})
+
 test('changing one OpenCode form invalidates only that selection and its stale send button', async () => {
   const questions = ['a','b'].map(form => ({form, revision:1, text:'Pick', options:['Yes','No']}))
   const row = {...run('s','review'),agent:'OpenCode',questions}

@@ -159,7 +159,7 @@ fn log_details_replace_generic_notice_and_receipt_does_not_close_async_question(
     assert!(Event::parse("codex", &receipt, 2).is_none());
     let mut rows = vec![Row {
         id: "codex:s".into(),
-        questions: vec![Prompt::notice("a", None, "Actual prompt")],
+        questions: vec![Prompt::notice("a", None, "Actual prompt", 1)],
         ..Default::default()
     }];
     t.merge(&mut rows, 3);

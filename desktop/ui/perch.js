@@ -261,12 +261,11 @@ function pendingItems() {
       const key = itemKey(r, fields)
       if (!pendingSince.has(key)) pendingSince.set(key, now)
       seen.add(key)
-      items.push({ row: r, key })
+      items.push({ row: r, key, fields, at: fields[0].since || pendingSince.get(key) })
     }
   for (const key of pendingSince.keys())
     if (!seen.has(key)) pendingSince.delete(key)
-  return items.sort((a, b) =>
-    pendingSince.get(a.key) - pendingSince.get(b.key) || a.key.localeCompare(b.key))
+  return items.sort((a, b) => a.at - b.at || a.key.localeCompare(b.key))
 }
 function drawQueue() {
   const list = pendingItems()
@@ -285,6 +284,21 @@ async function stepQueue() {
   await refresh(item.row.id)
   const el = groupEls.get(item.key)
   if (el?.offsetTop) $('rows').scrollTop = Math.max(0, el.offsetTop - 8)
+}
+function waitLabel(item) {
+  const since = item.fields[0].since || pendingSince.get(item.key)
+  if (!since) return ''
+  const mins = Math.floor(Math.max(0, Date.now() - since) / 60000)
+  const text = mins < 1 ? '<1m' : mins < 60 ? mins + 'm' : Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm'
+  return (item.fields[0].since ? '' : '≥') + text
+}
+function timerText(r) {
+  if (r?.state === 'review') {
+    const items = pendingItems().filter(it => it.row.id === r.id)
+    const item = items.find(it => it.key === openItem) || items[0]
+    if (item) return waitLabel(item)
+  }
+  return clock(r)
 }
 function drawStack() {
   const active = rows.filter(isLive)
@@ -509,7 +523,7 @@ function draw() {
   $('caption').title = sel ? description(sel) : $('caption').textContent
   drawUsage(sel)
   $('timer').textContent = sel
-    ? clock(sel)
+    ? timerText(sel)
     : $('usage').children.length
       ? ''
       : list.length + (list.length === 1 ? ' session' : ' sessions')
@@ -1005,7 +1019,7 @@ async function poll() {
       })
       return
     }
-    if (selected) $('timer').textContent = clock(current())
+    if (selected) $('timer').textContent = timerText(current())
     drawUsage(current())
     if (!selected) {
       const count = visible().length

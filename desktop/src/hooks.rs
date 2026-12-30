@@ -229,7 +229,7 @@ struct Turn {
     latest: i64,
     end: Option<Signal>,
     check: bool,
-    pending: HashMap<String, Signal>,
+    pending: HashMap<String, (Signal, i64)>,
     resolved: HashSet<String>,
 }
 
@@ -285,7 +285,7 @@ impl Tracker {
             Question | AsyncQuestion | Permission | Plan => {
                 if let Some(call) = e.call {
                     if !t.resolved.contains(&call) {
-                        t.pending.entry(call).or_insert(e.signal);
+                        t.pending.entry(call).or_insert((e.signal, e.at));
                     }
                 }
             }
@@ -362,7 +362,7 @@ impl Tracker {
             t.pending.retain(|call, _| !r.finished.contains(call));
             let mut pending: Vec<_> = t.pending.iter().collect();
             pending.sort_by_key(|(call, _)| *call);
-            for (call, kind) in pending {
+            for (call, (kind, at)) in pending {
                 if r.questions.iter().any(|q| &q.call == call) {
                     continue;
                 }
@@ -371,13 +371,14 @@ impl Tracker {
                     Permission => (Some("Permission"), "Review permission in the source app"),
                     _ => (None, "Answer in the source app"),
                 };
-                r.questions.push(Prompt::notice(call, review, text));
+                r.questions.push(Prompt::notice(call, review, text, *at));
             }
             if t.check && r.questions.is_empty() {
                 r.questions.push(Prompt::notice(
                     "",
                     Some("Check"),
                     "Check the source app for a pending request",
+                    t.latest,
                 ));
             }
             if !r.questions.is_empty() {

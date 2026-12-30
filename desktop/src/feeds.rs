@@ -268,7 +268,7 @@ impl Log {
         }
         let before: Vec<_> = r.questions.iter().map(|q| q.call.clone()).collect();
         let had_question = !before.is_empty();
-        crate::questions::observe(&mut r.questions, v, self.claude);
+        crate::questions::observe_at(&mut r.questions, v, self.claude, at);
         for call in before {
             if !call.is_empty() && !r.questions.iter().any(|q| q.call == call) {
                 r.finished.insert(call);
