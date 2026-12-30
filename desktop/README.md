@@ -1,4 +1,4 @@
-# Perch for Windows
+# Perch for Windows 0.5.0
 
 The standalone widget runs independently of OpenCode. It needs Windows 10/11 and the WebView2 runtime. Only one instance runs at a time. Launch the executable again to show a hidden widget.
 
@@ -13,6 +13,20 @@ The standalone widget runs independently of OpenCode. It needs Windows 10/11 and
 - For Codex Desktop, **Answer in Codex** and **Review in Codex** open the matching thread through the registered Windows codex protocol. The OpenCode and Claude buttons bring their existing desktop windows forward without switching sessions. Answer terminal requests in the original terminal.
 - Perch recognizes Codex `request_user_input`, `request_user_input_async`, `request_permissions` and recorded command or patch approvals, Claude Code `AskUserQuestion` and `ExitPlanMode`, and OpenCode forms and permissions. Dialogs absent from the local feeds, including many Claude tool permissions, can be missed. Perch does not infer prompts from chat text. Pending text and choices appear on the always-on-top widget and are not written to disk by Perch.
 - Use the source app to pause, stop or decide permissions outside OpenCode. The separate legacy OpenCode plugin still offers single-use permission decisions.
+
+## Event hooks
+
+OpenCode connects automatically. For Codex or Claude Code, put the executable in a stable folder first. Right-click the Perch tray icon and select **Install / update Codex hooks** or **Install / update Claude Code hooks**. Check the path in the confirmation dialog. In Codex, review the commands in `/hooks` and trust the Perch entries you want to run. Start a new session in each enabled agent. Use **Remove** in the tray before deleting or relocating Perch, or update the hooks after moving it.
+
+The installer merges command handlers into `$CODEX_HOME/hooks.json` and `$CLAUDE_CONFIG_DIR/settings.json` (default folders `~/.codex` and `~/.claude`). It preserves unrelated settings and refuses malformed JSON. A helper process receives the provider's hook payload, forwards only IDs, event kind and time over a local Windows named pipe, then exits without returning a decision. When the widget is closed it discards the event. Hook execution depends on the host, trust settings and whether the host can run a Windows executable.
+
+| Source | How events are used |
+| --- | --- |
+| [Codex hooks](https://developers.openai.com/codex/hooks/) | Submission, permission, tool, stop, interrupt and session-end hooks supplement structured rollout entries. The widget does not take over the App Server client. An async submission receipt leaves the question open. A matching answer or end of turn clears it. |
+| [Claude Code hooks](https://code.claude.com/docs/en/hooks) | Observe questions, plans, permission requests, permission notifications, MCP elicitation, tool outcomes and turn/session boundaries. Claude Code 2.1.276 rejects the Interrupt hook, so Perch uses explicit transcript and Desktop stop records. |
+| [OpenCode events](https://opencode.ai/docs/build/api) | The local CLI subscribes to `GET /api/event`. Permission, form and execution events trigger a fresh read of the authoritative API. Periodic reads and a fresh snapshot on reconnect cover missed events. |
+
+**Check** is a session-level advisory. Some hooks lack a request ID or run before the host makes a decision. Perch cannot identify an individual answer in that case. A check may remain until the next explicit turn boundary. Perch never uses a similarly named tool, chat text or inactivity to decide that a particular request was answered.
 
 ## Usage and limits
 

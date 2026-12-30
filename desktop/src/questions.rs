@@ -3,7 +3,7 @@ use serde_json::Value;
 #[derive(Default, Clone, serde::Serialize)]
 pub(crate) struct Question {
     #[serde(skip)]
-    call: String,
+    pub(crate) call: String,
     #[serde(skip)]
     approval_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -29,6 +29,17 @@ pub(crate) struct Question {
     options: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hints: Vec<String>,
+}
+
+impl Question {
+    pub(crate) fn notice(call: &str, review: Option<&'static str>, text: &str) -> Self {
+        Self {
+            call: call.into(),
+            review,
+            text: text.into(),
+            ..Default::default()
+        }
+    }
 }
 
 fn label(v: &Value) -> Option<String> {
@@ -305,7 +316,19 @@ fn reply(list: &mut Vec<Question>, text: &str) {
         else {
             continue;
         };
-        list.retain(|q| key[1] != q.call || key[2] != q.index);
+        if key[0] == "request_user_input_async" {
+            list.retain(|q| !q.asynchronous || key[1] != q.call || key[2] != q.index);
+        }
+    }
+}
+
+fn check_source(list: &mut Vec<Question>) {
+    if !list.iter().any(|q| q.review == Some("Check")) {
+        list.push(Question::notice(
+            "",
+            Some("Check"),
+            "Check Codex for a pending request",
+        ));
     }
 }
 
@@ -344,10 +367,15 @@ pub(crate) fn observe(list: &mut Vec<Question>, v: &Value, claude: bool) {
             Some("event_msg"),
             Some("exec_approval_request" | "apply_patch_approval_request" | "request_permissions"),
         ) => {
-            let id = p["call_id"]
+            let Some(id) = p["call_id"]
                 .as_str()
+                .filter(|s| !s.is_empty())
                 .or_else(|| p["approval_id"].as_str())
-                .unwrap_or("approval");
+                .filter(|s| !s.is_empty())
+            else {
+                check_source(list);
+                return;
+            };
             let text = match p["type"].as_str() {
                 Some("exec_approval_request") => "Review command in Codex",
                 Some("apply_patch_approval_request") => "Review file changes in Codex",
@@ -373,10 +401,13 @@ pub(crate) fn observe(list: &mut Vec<Question>, v: &Value, claude: bool) {
         ) => {
             finish(list, &p["call_id"], false);
             finish(list, &p["approval_id"], false);
-            list.retain(|q| q.call != "approval");
         }
         (Some("event_msg"), Some("request_user_input")) => {
-            add(list, p["call_id"].as_str().unwrap_or("request"), p, false)
+            if let Some(id) = p["call_id"].as_str().filter(|s| !s.is_empty()) {
+                add(list, id, p, false);
+            } else {
+                check_source(list);
+            }
         }
         (
             Some("event_msg"),
@@ -544,6 +575,25 @@ mod tests {
         assert_eq!(q.len(), 2);
         assert_eq!(q[0].options, ["Yes", "No"]);
         assert_eq!(q[1].multiple, Some([1, 2]));
+    }
+    #[test]
+    fn unidentified_review_does_not_follow_an_unrelated_command() {
+        let mut list = vec![];
+        for v in [
+            json!({"type":"exec_approval_request"}),
+            json!({"type":"exec_command_begin","call_id":"another"}),
+            json!({"type":"exec_command_end","call_id":"another"}),
+        ] {
+            observe(&mut list, &json!({"type":"event_msg","payload":v}), false);
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].review, Some("Check"));
+        }
+        observe(
+            &mut list,
+            &json!({"type":"event_msg","payload":{"type":"turn_aborted"}}),
+            false,
+        );
+        assert!(list.is_empty());
     }
     #[test]
     fn codex_approval_waits_for_matching_tool() {

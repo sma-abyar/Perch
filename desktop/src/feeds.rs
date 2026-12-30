@@ -262,8 +262,19 @@ impl Log {
         {
             return;
         }
-        let had_question = !r.questions.is_empty();
+        if prompt || (!self.claude && typ == "event_msg" && p["type"] == "task_started") {
+            r.finished.clear();
+            r.turn = self.turn.clone();
+        }
+        let before: Vec<_> = r.questions.iter().map(|q| q.call.clone()).collect();
+        let had_question = !before.is_empty();
         crate::questions::observe(&mut r.questions, v, self.claude);
+        for call in before {
+            if !call.is_empty() && !r.questions.iter().any(|q| q.call == call) {
+                r.finished.insert(call);
+            }
+        }
+        r.questions.retain(|q| !r.finished.contains(&q.call));
         if !r.questions.is_empty() || had_question {
             if at > 0 {
                 r.at = at
@@ -655,7 +666,7 @@ impl Sessions {
                 continue;
             }
             if r.state == "running" && age > 900000 {
-                r.state = "quiet".into()
+                r.state = "stale".into()
             }
             if out.get(&r.id).is_none_or(|prev| prev.at < r.at) {
                 out.insert(r.id.clone(), r);
@@ -750,7 +761,7 @@ pub(crate) fn submit_choice(
     Err("Check reply in OpenCode".into())
 }
 
-fn opencode_cli() -> PathBuf {
+pub(crate) fn opencode_cli() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
         .join("Programs/ai.opencode.desktop/opencode-cli.exe")
 }
@@ -954,6 +965,7 @@ pub fn opencode(previous: &[Row]) -> Vec<Row> {
                 state: state.into(),
                 start,
                 at,
+                ..Default::default()
             });
         }
         if !recent {

@@ -620,6 +620,20 @@ test('Claude terminal plan and Codex CLI prompts never launch an unrelated deskt
   }
 })
 
+test('an unlinked hook only offers a session check and never guesses a terminal or desktop', async () => {
+  for (const agent of ['Claude Code', 'Codex']) {
+    const row = {...run('unlinked','review'),agent,unlinked:true,
+      questions:[{text:'Check the source app for a pending request',review:'Check'}]}
+    const {ids}=await boot([row],true)
+    assert.equal(ids.stack.children[0].children[2].textContent,'Check')
+    await ids.stack.children[0].onclick()
+    assert.equal(ids.reply.hidden,true)
+    assert.equal(ids.reply.children.length,0)
+    assert.doesNotMatch(ids.rows.children[0].textContent,/terminal/)
+    assert.equal(ids.meta.children[1].textContent,'Check')
+  }
+})
+
 test('changing one OpenCode form invalidates only that selection and its stale send button', async () => {
   const questions = ['a','b'].map(form => ({form, revision:1, text:'Pick', options:['Yes','No']}))
   const row = {...run('s','review'),agent:'OpenCode',questions}

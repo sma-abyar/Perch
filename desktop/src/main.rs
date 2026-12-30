@@ -2,6 +2,8 @@
 mod chat;
 mod dock;
 mod feeds;
+mod hooks;
+mod opencode_events;
 mod questions;
 use std::{
     sync::{Arc, Mutex},
@@ -41,6 +43,11 @@ struct Row {
     id: String,
     agent: String,
     terminal: bool,
+    unlinked: bool,
+    #[serde(skip)]
+    turn: Option<String>,
+    #[serde(skip)]
+    finished: std::collections::HashSet<String>,
     project: String,
     state: String,
     start: i64,
@@ -171,8 +178,7 @@ fn toggle(a: &tauri::AppHandle) {
         }
     }
 }
-// Require a second missing sample before dropping a pending review on a
-// partial scan. Explicit terminal states and newer turns take effect at once.
+// Only shield missing rows. A successful read that resolves a request wins.
 #[derive(Default)]
 struct Reviews {
     missing: std::collections::HashSet<String>,
@@ -181,26 +187,26 @@ impl Reviews {
     fn reconcile(&mut self, previous: &[Row], next: &mut Vec<Row>) {
         let mut missing = std::collections::HashSet::new();
         for old in previous.iter().filter(|r| r.state == "review") {
-            if self.missing.contains(&old.id) {
+            if old.unlinked || self.missing.contains(&old.id) {
                 continue;
             }
-            if let Some(row) = next.iter_mut().find(|r| r.id == old.id) {
-                if row.state == "review"
-                    || !matches!(row.state.as_str(), "quiet" | "running")
-                    || row.start > old.start
-                {
-                    continue;
-                }
-                *row = old.clone();
-            } else {
-                next.push(old.clone());
+            if next.iter().any(|r| r.id == old.id) {
+                continue;
             }
+            next.push(old.clone());
             missing.insert(old.id.clone());
         }
         self.missing = missing;
     }
 }
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--perch-hook")) {
+        if let Some(provider) = args.next().and_then(|v| v.into_string().ok()) {
+            hooks::forward(&provider);
+        }
+        return;
+    }
     let hub = Hub::default();
     let usage = GoUsage::default();
     tauri::Builder::default()
@@ -227,6 +233,11 @@ fn main() {
                 .text("toggle", "Show / Hide Perch")
                 .text("reset", "Reset position")
                 .separator()
+                .text("codex-add", "Install / update Codex hooks…")
+                .text("codex-remove", "Remove Codex hooks…")
+                .text("claude-add", "Install / update Claude Code hooks…")
+                .text("claude-remove", "Remove Claude Code hooks…")
+                .separator()
                 .text("quit", "Quit Perch")
                 .build()?;
             TrayIconBuilder::new()
@@ -249,6 +260,10 @@ fn main() {
                 .on_menu_event(|a, e| match e.id.as_ref() {
                     "quit" => a.exit(0),
                     "toggle" => toggle(a),
+                    "codex-add" => hooks::configure("codex", true),
+                    "codex-remove" => hooks::configure("codex", false),
+                    "claude-add" => hooks::configure("claude", true),
+                    "claude-remove" => hooks::configure("claude", false),
                     "reset" => {
                         if let Some(w) = a.get_webview_window("main") {
                             let _ = w.eval("resetPosition()");
@@ -268,26 +283,38 @@ fn main() {
                 thread::sleep(Duration::from_secs(60));
             });
             let h = hub.clone();
+            let events = hooks::subscribe();
             thread::spawn(move || {
                 let mut logs = feeds::Sessions::default();
                 let mut reviews = Reviews::default();
+                let mut tracker = hooks::Tracker::default();
                 loop {
                     let mut rows = logs.scan();
+                    for e in events.try_iter().take(512) {
+                        tracker.record(e);
+                    }
+                    tracker.merge(&mut rows, chrono::Utc::now().timestamp_millis());
                     reviews.reconcile(&h.lock().unwrap()[0], &mut rows);
                     h.lock().unwrap()[0] = rows;
-                    thread::sleep(Duration::from_secs(2));
+                    if let Ok(e) = events.recv_timeout(Duration::from_secs(2)) {
+                        tracker.record(e);
+                    }
                 }
             });
             let h = hub.clone();
             thread::spawn(move || {
                 let mut reviews = Reviews::default();
+                let changes = opencode_events::watch();
                 loop {
                     let previous = h.lock().unwrap()[1].clone();
                     let mut rows = feeds::opencode(&previous);
                     reviews.reconcile(&previous, &mut rows);
                     let wait = if rows.is_empty() { 10 } else { 3 };
                     h.lock().unwrap()[1] = rows;
-                    thread::sleep(Duration::from_secs(wait));
+                    if changes.recv_timeout(Duration::from_secs(wait)).is_ok() {
+                        thread::sleep(Duration::from_millis(100));
+                        let _ = changes.try_recv();
+                    }
                 }
             });
             thread::spawn(move || {
@@ -350,6 +377,13 @@ fn codex_links_only_target_the_pending_desktop_thread() {
 }
 
 #[test]
+fn desktop_version_matches_tauri_metadata() {
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    assert_eq!(config["version"], env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
 fn transient_missing_samples_keep_reviews_but_not_stopped_sessions() {
     for agent in ["OpenCode", "Claude Code", "Codex Desktop", "Codex"] {
         let old = Row {
@@ -359,6 +393,12 @@ fn transient_missing_samples_keep_reviews_but_not_stopped_sessions() {
             ..Default::default()
         };
         let mut reviews = Reviews::default();
+        let mut answered = vec![Row {
+            state: "running".into(),
+            ..old.clone()
+        }];
+        reviews.reconcile(std::slice::from_ref(&old), &mut answered);
+        assert_eq!(answered[0].state, "running");
         let mut next = vec![];
         reviews.reconcile(std::slice::from_ref(&old), &mut next);
         assert_eq!(next.len(), 1);

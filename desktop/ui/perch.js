@@ -63,6 +63,7 @@ const labels = {
   failed: 'Failed',
   limited: 'Limit reached',
   quiet: 'Idle',
+  stale: 'No signal',
   ready: 'Ready',
   open: 'Open',
   recent: 'Recent',
@@ -115,6 +116,7 @@ const question = (r) => r?.questions?.[0]?.text
 const reviewKind = (r) => r?.questions?.[0]?.review ||
   (r?.questions?.[0]?.permission ? 'Permission' : '')
 function rowLabel(r) {
+  if (reviewKind(r) === 'Check') return 'Check'
   if (reviewKind(r)) return 'Review'
   if (question(r)) return 'Ask'
   if (r.state === 'review') return 'Review'
@@ -389,7 +391,7 @@ function drawReply(sel, box) {
   const review = sel?.state === 'review'
   const openCode = review && sel.agent === 'OpenCode'
   const codex = review && sel.agent === 'Codex Desktop'
-  const claude = review && sel.agent === 'Claude Code' && !sel.terminal
+  const claude = review && sel.agent === 'Claude Code' && !sel.terminal && !sel.unlinked
   bar.hidden = !openCode && !codex && !claude
   bar.classList.toggle('handoff', codex || claude)
   bar.replaceChildren()
@@ -419,7 +421,7 @@ function drawReply(sel, box) {
   }
   if (question(sel)) {
     if (bar.hidden) box.append(node('div',
-      (reviewKind(sel) ? 'Review in ' : 'Answer in ') + sel.agent + ' terminal', 'reply-note'))
+      (reviewKind(sel) ? 'Review in ' : 'Answer in ') + sel.agent + (sel.unlinked ? '' : ' terminal'), 'reply-note'))
     const forms = groups(sel)
     for (const fields of forms)
       drawQuestion(sel, fields, box, forms.length > 1 ? box : bar, openCode)
