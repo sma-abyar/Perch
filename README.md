@@ -16,8 +16,8 @@ It comes in two forms:
 ## What it does
 
 - **Watches your agents:** Codex (including Codex inside ChatGPT Desktop) and Codex CLI, Claude Code, OpenCode Desktop, and visible ChatGPT windows. Each session shows as a compact row or status ring — running, waiting for a review, finished, or limit reached.
-- **Shows pending questions and permissions:** when an agent asks a structured question or requests a permission, Perch surfaces it on the widget instead of leaving it buried in the source app.
-- **Answers from the widget where supported:** OpenCode forms with predefined choices can be answered right in Perch, and OpenCode permissions can be allowed once or denied after confirmation. Perch never saves permission rules. Codex, Claude Code and terminal sessions are answered in their original app — Perch opens the matching window or thread for you.
+- **Identify pending requests** by hovering over an icon to see the session name. A short ID distinguishes same-name sessions awaiting input. An amber **?** marks a question and **!** marks a permission or plan review. Requests only appear if the local source reports them.
+- **Answer supported OpenCode forms** and confirm a one-time approval or denial in Perch. Changes to a request invalidate earlier selections. Perch never saves permission rules. Codex Desktop opens the matching thread. Claude and OpenCode bring the app forward without switching sessions. Answer terminal requests in the original terminal.
 - **Shows usage limits:** the header rings show remaining OpenCode Go / Codex allowance (five-hour and weekly windows) where the source reports it.
 - **Docks out of the way:** drag the strip to any screen edge to dock it flush, collapse it to rows or icons-only, hide it to the tray, and reset or quit from the tray menu. Your position and compact choice are remembered.
 - **Private by design:** Perch reads local logs and local services on your machine only. It shows chat titles, project names and status metadata — never raw transcripts, commands or tool results — and sends nothing to a remote endpoint.

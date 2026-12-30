@@ -74,6 +74,7 @@ let rows = [],
   busy = false,
   activeOnly = false,
   hovering = false,
+  peeking,
   hoverTimer,
   mini = localStorage.getItem('compact') === 'icons',
   width = 156,
@@ -111,19 +112,35 @@ function clock(r) {
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
 }
 const question = (r) => r?.questions?.[0]?.text
+const reviewKind = (r) => r?.questions?.[0]?.review ||
+  (r?.questions?.[0]?.permission ? 'Permission' : '')
 function rowLabel(r) {
+  if (reviewKind(r)) return 'Review'
   if (question(r)) return 'Ask'
   if (r.state === 'review') return 'Review'
   if (r.state === 'limited') return 'Limited'
   if (r.state === 'stopped') return labels.stopped
   return clock(r) || statusText(r)
 }
-const statusText = (r) => r.questions?.[0]?.permission ? 'Permission' : question(r) ? 'Question' : labels[r.state]
+const statusText = (r) => reviewKind(r) || (question(r) ? 'Question' : labels[r.state])
 const isLive = (r) => r.state === 'running' || r.state === 'review'
 const title = (r) => r.title || r.project || r.agent
+// Keep the same short identifier across views when names alone are ambiguous.
+function sessionName(r) {
+  const name = title(r)
+  if (r.state !== 'review') return name
+  const others = rows.filter(other => other.id !== r.id && isLive(other) &&
+    other.agent === r.agent && title(other) === name)
+  if (!others.length) return name
+  let length = 4
+  while (length < r.id.length && others.some(other => other.id.slice(-length) === r.id.slice(-length)))
+    length++
+  return '#' + r.id.slice(-length) + ' · ' + name
+}
 const description = (r) =>
-  [r.agent, r.title, r.project, statusText(r), question(r)]
+  [r.agent, sessionName(r), r.project, statusText(r), question(r)]
     .filter(Boolean)
+    .filter((part, i, all) => all.indexOf(part) === i)
     .join(' · ')
 const stack = $('stack'),
   full = $('full')
@@ -138,7 +155,8 @@ function compactSize(icons = iconsOnly()) {
       width: icons ? Math.min(10, n) * 30 + 6 : Math.min(n, 2) * unit,
       height: 34,
     }
-  return { width: icons ? 36 : unit, height: 4 + 30 * Math.min(n, 8) }
+  const solo = n === 1 && !edges.some(Boolean)
+  return { width: icons ? 36 : unit, height: solo ? 36 : 4 + 30 * Math.min(n, 8) }
 }
 function quotaArc(split, lower) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -256,9 +274,11 @@ function drawStack() {
       const text = node('span', '', 'summary')
       text.dir = 'auto'
       btn.append(ring, text, node('time', ''))
-      btn.onclick = () => {
-        if (question(rows.find((item) => item.id === btn.dataset.session)))
-          selected = btn.dataset.session
+      btn.onclick = async () => {
+        if (peeking) await peeking
+        if (busy || expanded) return
+        const target = rows.find(item => item.id === btn.dataset.session)
+        selected = question(target) ? target.id : ''
         return toggle()
       }
     }
@@ -267,13 +287,9 @@ function drawStack() {
     const label = description(r)
     btn.title = label
     btn.setAttribute('aria-label', label)
-    btn.className = 'tile ' + r.state + (question(r) ? ' asking' : '')
-    btn.children[1].textContent = question(r) || title(r)
-    btn.children[2].textContent = question(r)
-      ? 'Ask'
-      : r.state === 'review'
-        ? 'Review'
-        : clock(r)
+    btn.className = 'tile ' + r.state + (reviewKind(r) ? ' approval' : question(r) ? ' asking' : '')
+    btn.children[1].textContent = sessionName(r)
+    btn.children[2].textContent = r.state === 'review' ? rowLabel(r) : clock(r)
   }
   old.forEach((el) => el.remove())
   return compactSize()
@@ -349,17 +365,15 @@ function drawQuestion(sel, fields, box, controls, openCode) {
   if (!request) return
   sync()
   send.onclick = async () => {
-    if (send.disabled || lock() || current()?.id !== sel.id ||
+    if (send.disabled || lock() || !expanded || current()?.id !== sel.id ||
         !groups(current()).some(group => JSON.stringify([sel.id, group]) === key)) return
+    replies.set(key, state)
     state.status = 'sending'
     sync()
     try {
-      const args = { session: sel.id, form: request, index: state.picks[0][0] ?? 0 }
+      const args = { session: sel.id, form: request, revision: q.revision, index: state.picks[0][0] ?? 0 }
       if (fields.length > 1 || q.multiple) args.picks = state.picks
-      if (q.permission) {
-        args.permission = true
-        args.display = [q.text, q.description]
-      }
+      if (q.permission) args.permission = true
       await invoke('reply_choice', args)
       state.status = 'sent'
     } catch {
@@ -375,15 +389,11 @@ function drawReply(sel, box) {
   const review = sel?.state === 'review'
   const openCode = review && sel.agent === 'OpenCode'
   const codex = review && sel.agent === 'Codex Desktop'
-  const claude = review && sel.agent === 'Claude Code'
+  const claude = review && sel.agent === 'Claude Code' && !sel.terminal
   bar.hidden = !openCode && !codex && !claude
   bar.classList.toggle('handoff', codex || claude)
   bar.replaceChildren()
   const rtl = /^[^\p{L}]*[\u0600-\u06ff]/u.test(question(sel) || '')
-  for (const id of replies.keys()) {
-    if (!rows.some(r => groups(r).some(group => JSON.stringify([r.id, group]) === id)))
-      replies.delete(id)
-  }
   if (openCode || claude) {
     const app = claude ? 'Claude' : 'OpenCode'
     const launch = node('button', (rtl ? 'رفتن به ' : '') + app + ' ↗', 'launch')
@@ -394,7 +404,7 @@ function drawReply(sel, box) {
       launch.disabled = true
       try {
         // Finish the topmost widget resize before transferring foreground focus.
-        await toggle(true)
+        await toggle()
         await invoke(claude ? 'show_claude' : 'show_opencode')
       } catch {
         if (!expanded && !busy) {
@@ -408,13 +418,14 @@ function drawReply(sel, box) {
     bar.append(launch)
   }
   if (question(sel)) {
-    if (bar.hidden) box.append(node('div', 'Answer in ' + sel.agent, 'reply-note'))
+    if (bar.hidden) box.append(node('div',
+      (reviewKind(sel) ? 'Review in ' : 'Answer in ') + sel.agent + ' terminal', 'reply-note'))
     const forms = groups(sel)
     for (const fields of forms)
       drawQuestion(sel, fields, box, forms.length > 1 ? box : bar, openCode)
   }
   if (codex) {
-    const label = question(sel)
+    const label = question(sel) && !reviewKind(sel)
       ? rtl ? 'پاسخ در Codex' : 'Answer in Codex'
       : 'Review in Codex'
     const jump = node('button', label + ' ↗', 'launch')
@@ -425,7 +436,7 @@ function drawReply(sel, box) {
       jump.disabled = true
       try {
         await invoke('show_codex', { session: sel.id })
-        if (expanded && current()?.id === sel.id) await toggle(true)
+        if (expanded && current()?.id === sel.id) await toggle()
       } catch {
         jump.disabled = false
         jump.textContent = rtl ? 'باز نشد، تلاش دوباره ↗' : 'Could not open · Retry ↗'
@@ -445,9 +456,10 @@ function draw() {
   $('grip').className = first?.state || ''
   $('grip').replaceChildren(logo(first?.agent))
   $('caption').textContent = sel
-    ? title(sel)
+    ? sessionName(sel)
     : running + ' running' + (review ? ' · ' + review + ' to review' : '')
   $('caption').dir = 'auto'
+  $('caption').title = sel ? description(sel) : $('caption').textContent
   drawUsage(sel)
   $('timer').textContent = sel
     ? clock(sel)
@@ -461,7 +473,7 @@ function draw() {
     node(
       'span',
       sel
-        ? [sel.agent, sel.model].filter(Boolean).join(' · ')
+        ? [sel.agent, sel.project !== title(sel) && sel.project, sel.model].filter(Boolean).join(' · ')
         : 'Agent sessions',
     ),
     node('span', sel ? statusText(sel) : 'Last two hours'),
@@ -536,7 +548,7 @@ function draw() {
       btn.title = description(r)
       btn.append(
         logo(r.agent),
-        node('bdi', question(r) || title(r), 'name'),
+        node('bdi', sessionName(r), 'name'),
         node(
           'bdi',
           r.title && r.project
@@ -858,7 +870,12 @@ function preview(on) {
         return
       }
       if (hovering === on) return
-      await peek(on)
+      peeking = peek(on)
+      try {
+        await peeking
+      } finally {
+        peeking = null
+      }
     },
     on ? 90 : 160,
   )
@@ -915,6 +932,10 @@ async function poll() {
   if (JSON.stringify(rows) !== JSON.stringify(next)) {
     trackArrivals(next)
     rows = next
+    for (const id of replies.keys()) {
+      if (!rows.some(r => groups(r).some(group => JSON.stringify([r.id, group]) === id)))
+        replies.delete(id)
+    }
     await refresh(current() ? selected : '')
   } else {
     if (!expanded) {

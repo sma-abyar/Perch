@@ -40,6 +40,7 @@ struct Row {
     activities: Vec<Activity>,
     id: String,
     agent: String,
+    terminal: bool,
     project: String,
     state: String,
     start: i64,
@@ -74,6 +75,7 @@ fn snapshot(h: tauri::State<Hub>, usage: tauri::State<GoUsage>) -> Snapshot {
             } else {
                 r.at
             }),
+            r.id.clone(),
         )
     });
     Snapshot {
@@ -123,33 +125,36 @@ fn show_codex(h: tauri::State<Hub>, session: String) -> Result<(), String> {
     }
 }
 
+fn reply_source(
+    rows: &[Row],
+    session: &str,
+    form: &str,
+    revision: u64,
+    permission: bool,
+) -> Option<serde_json::Value> {
+    rows.iter()
+        .find(|r| r.id == session && r.agent == "OpenCode" && r.state == "review")
+        .and_then(|r| {
+            r.questions.iter().find(|q| {
+                let id = if permission { &q.permission } else { &q.form };
+                id.as_deref() == Some(form) && q.revision == Some(revision)
+            })
+        })
+        .and_then(|q| q.source.clone())
+}
+
 #[tauri::command]
 async fn reply_choice(
     h: tauri::State<'_, Hub>,
     session: String,
     form: String,
     permission: Option<bool>,
-    display: Option<[String; 2]>,
+    revision: u64,
     picks: Option<Vec<Vec<usize>>>,
     index: usize,
 ) -> Result<(), String> {
     let permission = permission.unwrap_or(false);
-    let source = h.lock().unwrap()[1]
-        .iter()
-        .find(|r| r.id == session && r.state == "review")
-        .and_then(|r| {
-            r.questions.iter().find(|q| {
-                if permission {
-                    q.permission.as_ref() == Some(&form)
-                        && display.as_ref().is_some_and(|[title, detail]| {
-                            title == &q.text && detail == &q.description
-                        })
-                } else {
-                    q.form.as_ref() == Some(&form)
-                }
-            })
-        })
-        .and_then(|q| q.source.clone())
+    let source = reply_source(&h.lock().unwrap()[1], &session, &form, revision, permission)
         .ok_or("Question expired")?;
     tauri::async_runtime::spawn_blocking(move || {
         feeds::submit_choice(&session, &source, index, permission, picks)
@@ -205,6 +210,7 @@ fn main() {
             }
         }))
         .manage(hub.clone())
+        .manage(dock::Position::default())
         .manage(usage.clone())
         .invoke_handler(tauri::generate_handler![
             hide,

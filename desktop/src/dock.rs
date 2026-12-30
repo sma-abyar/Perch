@@ -1,10 +1,12 @@
-use std::{fs, thread, time::Duration};
+use std::{fs, sync::Mutex, thread, time::Duration};
 use tauri::{Manager, WebviewWindow};
 use windows::Win32::{
     Foundation::{HWND, POINT},
     UI::{Input::KeyboardAndMouse::GetAsyncKeyState, WindowsAndMessaging::*},
 };
 type Result<T> = std::result::Result<T, String>;
+// dock.json horizontal modes: legacy/left = 0, right = 1, reset = 2.
+const CENTERED: i32 = 3;
 fn err(e: impl ToString) -> String {
     e.to_string()
 }
@@ -22,6 +24,43 @@ fn axis(pos: i32, min: i32, max: i32, snap: i32) -> i32 {
         pos
     }
 }
+
+// Remember the user's placement, not the last panel size. A temporary clamp
+// to the work area while opening must not turn a floating icon into a dock.
+#[derive(Clone, Copy)]
+struct Placement {
+    center_x: i32,
+    y: i32,
+    edges: [bool; 4],
+}
+
+impl Placement {
+    fn resize(self, [left, top, right, bottom]: [i32; 4], width: i32, height: i32) -> (i32, i32) {
+        let [t, r, b, l] = self.edges;
+        let x = if l {
+            left
+        } else if r {
+            right - width
+        } else {
+            self.center_x - width / 2
+        };
+        let y = if t {
+            top
+        } else if b {
+            bottom - height
+        } else {
+            self.y
+        };
+        (
+            axis(x, left, right - width, 0),
+            axis(y, top, bottom - height, 0),
+        )
+    }
+}
+
+#[derive(Default)]
+pub struct Position(Mutex<Option<Placement>>);
+
 fn bounds(w: &WebviewWindow, width: i32, height: i32, mode: &str) -> Result<[bool; 4]> {
     let p = w.outer_position().map_err(err)?;
     let old = w.outer_size().map_err(err)?;
@@ -37,7 +76,12 @@ fn bounds(w: &WebviewWindow, width: i32, height: i32, mode: &str) -> Result<[boo
         None
     } else {
         w.monitor_from_point(
-            anchor[0] as f64 + old.width as f64 / 2.,
+            anchor[0] as f64
+                + if mode == "restore" {
+                    0.
+                } else {
+                    old.width as f64 / 2.
+                },
             anchor[1] as f64 + old.height as f64 / 2.,
         )
         .map_err(err)?
@@ -55,28 +99,43 @@ fn bounds(w: &WebviewWindow, width: i32, height: i32, mode: &str) -> Result<[boo
     let h = scale(height.clamp(30, 320));
     let docking = matches!(mode, "snap" | "instant");
     let snap = if docking { scale(32) } else { 1 };
-    let resize = mode == "resize";
+    let position = w.state::<Position>();
+    let placement = if mode == "resize" {
+        *position.0.lock().map_err(err)?
+    } else if anchor[2] == CENTERED {
+        Some(Placement {
+            center_x: anchor[0],
+            y: anchor[1],
+            edges: [anchor[1] == top, false, anchor[3] == 1, false],
+        })
+    } else {
+        None
+    };
     let x = if reset {
         left + (right - left - width) / 2
-    } else if anchor[2] == 1 || resize && (p.x + old.width as i32 - right).abs() <= 1 {
+    } else if anchor[2] == 1 {
         right - width
     } else if mode == "restore" && anchor[0] > left + 1 {
         // Saved positions use the original 192-point strip as their reference.
-        anchor[0] + (scale(192) - width) / 2
-    } else if resize && p.x > left + 1 {
-        p.x + (old.width as i32 - width) / 2
+        anchor[0] + scale(192) / 2 - width / 2
     } else {
         anchor[0]
     };
     let y = if reset {
         top
-    } else if anchor[3] == 1 || resize && (p.y + old.height as i32 - bottom).abs() <= 1 {
+    } else if anchor[3] == 1 {
         bottom - h
     } else {
         anchor[1]
     };
-    let x = axis(x, left, right - width, snap);
-    let y = axis(y, top, bottom - h, snap);
+    let (x, y) = if let Some(saved) = placement {
+        saved.resize([left, top, right, bottom], width, h)
+    } else {
+        (
+            axis(x, left, right - width, snap),
+            axis(y, top, bottom - h, snap),
+        )
+    };
     let hwnd = HWND(w.hwnd().map_err(err)?.0);
     // Only the drag worker does native movement. Skip interpolation across displays.
     if mode == "snap"
@@ -115,20 +174,31 @@ fn bounds(w: &WebviewWindow, width: i32, height: i32, mode: &str) -> Result<[boo
         }
     }
     unsafe { SetWindowPos(hwnd, None, x, y, width, h, SWP_NOACTIVATE | SWP_NOZORDER).map_err(err)? }
+    if let Some(saved) = placement {
+        if mode == "restore" {
+            *position.0.lock().map_err(err)? = Some(saved);
+        }
+        return Ok(saved.edges);
+    }
+    let edges = [y == top, x == right - width, y == bottom - h, x == left];
+    *position.0.lock().map_err(err)? = Some(Placement {
+        center_x: x + width / 2,
+        y,
+        edges,
+    });
     if docking || reset {
-        let cx = if x == left || x == right - width {
-            x
+        let (cx, side) = if edges[3] || edges[1] {
+            (x, edges[1] as i32)
         } else {
-            x + (width - scale(192)) / 2
+            (x + width / 2, CENTERED)
         };
         fs::write(
             save_path(w)?,
-            serde_json::to_vec(&[cx, y, (x == right - width) as i32, (y == bottom - h) as i32])
-                .unwrap(),
+            serde_json::to_vec(&[cx, y, side, edges[2] as i32]).unwrap(),
         )
         .map_err(err)?;
     }
-    Ok([y == top, x == right - width, y == bottom - h, x == left])
+    Ok(edges)
 }
 #[tauri::command]
 pub fn layout(window: WebviewWindow, width: i32, height: i32, mode: String) -> Result<[bool; 4]> {
@@ -180,6 +250,23 @@ pub async fn drag(
     })
     .await
     .map_err(err)?
+}
+#[test]
+fn floating_icon_returns_to_the_same_pixel_even_after_clamping() {
+    let work = [0, 0, 1920, 1080];
+    let p = Placement {
+        center_x: 85,
+        y: 960,
+        edges: [false; 4],
+    };
+    assert_eq!(p.resize(work, 435, 360), (0, 720));
+    assert_eq!(p.resize(work, 45, 45), (63, 960));
+    let corner = Placement {
+        edges: [false, true, true, false],
+        ..p
+    };
+    assert_eq!(corner.resize(work, 435, 360), (1485, 720));
+    assert_eq!(corner.resize(work, 45, 45), (1875, 1035));
 }
 #[test]
 fn negative_display() {

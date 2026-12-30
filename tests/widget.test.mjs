@@ -172,10 +172,8 @@ test('pending questions open directly from a compact logo, clear after reply and
   q.questions = [{ text: 'کدام پروژه؟', options: ['<b>A</b>', 'B'] }]
   const { ids, context } = await boot([q])
   assert.match(ids.stack.children[0].className, /asking/)
-  assert.equal(
-    ids.stack.children[0].children[1].textContent,
-    q.questions[0].text,
-  )
+  assert.equal(ids.stack.children[0].children[1].textContent, q.title)
+  assert.ok(ids.stack.children[0].title.includes(q.questions[0].text))
   await ids.stack.children[0].onclick()
   assert.equal(ids.rows.children[0].textContent, 'کدام پروژه؟')
   assert.equal(ids.rows.children[0].dir, 'auto')
@@ -425,7 +423,7 @@ test('quota updates reuse the arc, empty meters leave no dot and a full meter fi
 
 test('OpenCode choices wait for explicit send and stay selected across polls', async () => {
   const row = {...run('ses_1','review'), agent:'OpenCode',
-    questions:[{text:'تست', options:['بله','نه'], form:'frm_1'}]}
+    questions:[{text:'تست', options:['بله','نه'], form:'frm_1',revision:1}]}
   const { ids, context } = await boot([row],true)
   const calls = []
   context.action = (name, body) => calls.push([name,body])
@@ -440,7 +438,7 @@ test('OpenCode choices wait for explicit send and stay selected across polls', a
   await Promise.all([send.onclick(),send.onclick()])
   assert.equal(calls.length,1)
   assert.equal(calls[0][0],'reply_choice')
-  assert.deepEqual({...calls[0][1]}, {session:'ses_1', form:'frm_1', index:1})
+  assert.deepEqual({...calls[0][1]}, {session:'ses_1', form:'frm_1', index:1, revision:1})
   assert.equal(ids.reply.children[1].disabled,true)
   row.questions[0].form='frm_2'
   await context.tick()
@@ -496,7 +494,7 @@ test('missing Codex protocol leaves the question visible for retry', async () =>
 
 test('OpenCode displays the permission target and sends only the confirmed single decision', async () => {
   for (const index of [0,1]) {
-    const q = {permission:'perm_x',text:'Allow external directory?',description:'C:/example',options:['Allow once','Deny']}
+    const q = {permission:'perm_x',revision:7,text:'Allow external directory?',description:'C:/example',options:['Allow once','Deny']}
     const r = {...run('ses_1','review'),agent:'OpenCode',questions:[q]}
     const {ids,context}=await boot([r],true)
     const calls=[]
@@ -511,7 +509,7 @@ test('OpenCode displays the permission target and sends only the confirmed singl
     assert.equal(calls[0].args.permission,true)
     assert.equal(calls[0].args.form,'perm_x')
     assert.equal(calls[0].args.index,index)
-    assert.deepEqual(Array.from(calls[0].args.display),[q.text,q.description])
+    assert.equal(calls[0].args.revision,7)
   }
 })
 test('multi-field OpenCode replies wait for a complete selection',async()=>{
@@ -538,4 +536,105 @@ test('Claude handoff restores the question if the desktop window is unavailable'
   assert.equal(action,'show_claude')
   assert.equal(ids.full.hidden,false)
   assert.match(ids.reply.children[0].textContent,/Retry/)
+})
+
+test('a single floating icon stays square through hover, idle and multiple sessions', async () => {
+  for (const reduce of [true, false]) {
+    const rows = []
+    const { ids, context, layouts } = await boot(rows, reduce, [false,false,false,false])
+    const square = () => {
+      const { width, height } = layouts.at(-1)
+      assert.deepEqual([width, height], [36, 36])
+      assert.equal(ids.stack.icons, true)
+      assert.equal(ids.stack.children.length, 1)
+    }
+    await ids.stack.children[0].onclick()
+    await ids.mini.onclick()
+    square()
+    for (const agent of ['Claude Code', 'OpenCode', 'Codex Desktop', 'ChatGPT Web']) {
+      rows.push({...run(agent), agent})
+      await context.tick()
+      square()
+      await context.peek(true)
+      assert.equal(ids.stack.icons, false)
+      await context.peek(false)
+      square()
+      rows.push(run('extra'))
+      await context.tick()
+      assert.equal(layouts.at(-1).height, 64)
+      rows.splice(0)
+      await context.tick()
+      square()
+    }
+  }
+})
+
+test('same-title requests keep their identities and distinguish questions from approvals', async () => {
+  const rows = ['a1234','b1234'].map(id => ({
+    ...run(id, 'review'), title: 'Deploy', project: 'Perch',
+    questions: [{text:'Proceed?', ...(id.startsWith('b') ? {review:'Permission'} : {})}],
+  }))
+  const { ids, context } = await boot(rows, true)
+  const [ask, approve] = ids.stack.children
+  assert.match(ask.children[1].textContent, /#a1234/)
+  assert.match(approve.children[1].textContent, /#b1234/)
+  assert.match(approve.className, /approval/)
+  assert.equal(approve.children[2].textContent, 'Review')
+  await approve.onclick()
+  assert.match(ids.caption.textContent, /#b1234/)
+  assert.match(ids.meta.children[0].textContent, /Perch/)
+  assert.equal(ids.meta.children[1].textContent, 'Permission')
+  assert.match(ids.reply.children[0].textContent, /Review in Codex/)
+  await context.refresh('')
+  assert.equal(ids.rows.children[0].children[1].textContent, ask.children[1].textContent)
+  assert.equal(ids.rows.children[1].children[3].textContent, 'Review')
+})
+
+test('a click during hover resize opens the intended request and does not change compact mode', async () => {
+  const rows = [{...run('a','review'), questions:[{text:'First?'}]}, run('b')]
+  const { ids, context } = await boot(rows, true)
+  await ids.stack.children[1].onclick()
+  await ids.mini.onclick()
+  context.action = () => {}
+  let release
+  context.delay = new Promise(resolve => { release = resolve })
+  vm.runInNewContext('const original = resize; resize = async s => { await delay; return original(s) }', context)
+  context.document.documentElement.onpointerenter()
+  await new Promise(resolve => setTimeout(resolve, 130))
+  const click = ids.stack.children[0].onclick()
+  release()
+  await click
+  assert.equal(ids.rows.children[0].textContent, 'First?')
+  await ids.reply.children[0].onclick()
+  assert.equal(ids.stack.icons, true)
+})
+
+test('Claude terminal plan and Codex CLI prompts never launch an unrelated desktop window', async () => {
+  for (const agent of ['Claude Code', 'Codex']) {
+    const r = {...run('s','review'),agent,terminal:true,questions:[{text:'Review',review:'Plan'}]}
+    const { ids } = await boot([r],true)
+    await ids.stack.children[0].onclick()
+    assert.equal(ids.reply.hidden,true)
+    assert.equal(ids.reply.children.length,0)
+    assert.match(ids.rows.children[0].textContent,/terminal/)
+  }
+})
+
+test('changing one OpenCode form invalidates only that selection and its stale send button', async () => {
+  const questions = ['a','b'].map(form => ({form, revision:1, text:'Pick', options:['Yes','No']}))
+  const row = {...run('s','review'),agent:'OpenCode',questions}
+  const { ids, context } = await boot([row],true)
+  const sends = () => ids.rows.children.filter(el => el.className === 'send')
+  const calls = []
+  context.action = (_,args) => calls.push(args.form)
+  await ids.stack.children[0].onclick()
+  for (const el of ids.rows.children.filter(el => el.textContent === 'Yes')) el.onclick()
+  const stale = sends()[0]
+  questions[0].revision++
+  await context.tick()
+  await stale.onclick()
+  assert.equal(sends()[0].disabled,true)
+  assert.equal(sends()[1].disabled,false)
+  await sends()[1].onclick()
+  assert.deepEqual(calls,['b'])
 })

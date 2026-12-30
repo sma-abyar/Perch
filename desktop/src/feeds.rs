@@ -626,6 +626,7 @@ impl Sessions {
             }
             let stem = path.file_stem().unwrap().to_string_lossy();
             if c {
+                r.terminal = !desktop.contains_key(stem.as_ref());
                 if let Some((title, stop)) = desktop.get(stem.as_ref()) {
                     log.apply_stop(&mut r, *stop);
                     if !title.is_empty() {
@@ -827,6 +828,26 @@ fn pending(
     )
 }
 
+// Bind the visible request to the entire schema, including option values that
+// never leave Rust. A reused form ID must not apply an old click to new data.
+fn assign_revisions(questions: &mut [crate::questions::Question], old: Option<&Row>) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    for q in questions.iter_mut().filter(|q| q.source.is_some()) {
+        q.revision = Some(
+            old.and_then(|r| {
+                r.questions.iter().find(|prev| {
+                    prev.form == q.form
+                        && prev.permission == q.permission
+                        && prev.source == q.source
+                })
+            })
+            .and_then(|prev| prev.revision)
+            .unwrap_or_else(|| NEXT.fetch_add(1, Ordering::Relaxed)),
+        );
+    }
+}
+
 pub fn opencode(previous: &[Row]) -> Vec<Row> {
     let exe = opencode_cli();
     if !exe.is_file() {
@@ -890,7 +911,7 @@ pub fn opencode(previous: &[Row]) -> Vec<Row> {
                         questions.extend(
                             old.questions
                                 .iter()
-                                .filter(|q| q.permission.is_some() == (kind == "permission"))
+                                .filter(|q| q.review.is_some() == (kind == "permission"))
                                 .cloned(),
                         );
                     }
@@ -899,6 +920,7 @@ pub fn opencode(previous: &[Row]) -> Vec<Row> {
             if !v["parentID"].is_null() && questions.is_empty() {
                 continue;
             }
+            assign_revisions(&mut questions, old);
             let state = if stopped {
                 "stopped"
             } else if !questions.is_empty() {
@@ -927,6 +949,7 @@ pub fn opencode(previous: &[Row]) -> Vec<Row> {
                 steps: steps(&v["todos"]),
                 activities: vec![],
                 agent: "OpenCode".into(),
+                terminal: false,
                 project: name(v["location"]["directory"].as_str().unwrap_or("")),
                 state: state.into(),
                 start,
@@ -952,6 +975,33 @@ pub fn opencode(previous: &[Row]) -> Vec<Row> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_old_selection_cannot_answer_a_changed_form_with_the_same_id() {
+        let mut data = json!({"data":[{"sessionID":"s","id":"form","fields":[
+            {"key":"item","type":"string","options":[{"label":"Same","value":"old"}]}
+        ]}]});
+        let mut row = Row {
+            id: "s".into(),
+            agent: "OpenCode".into(),
+            state: "review".into(),
+            questions: crate::questions::forms(&data),
+            ..Default::default()
+        };
+        assign_revisions(&mut row.questions, None);
+        let revision = row.questions[0].revision.unwrap();
+        let resolve = |r: &Row, id: &str| {
+            crate::reply_source(std::slice::from_ref(r), id, "form", revision, false)
+        };
+        assert!(resolve(&row, "other").is_none());
+        for value in ["old", "changed"] {
+            data["data"][0]["fields"][0]["options"][0]["value"] = json!(value);
+            let mut next = crate::questions::forms(&data);
+            assign_revisions(&mut next, Some(&row));
+            row.questions = next;
+            assert_eq!(resolve(&row, "s").is_some(), value == "old");
+        }
+    }
 
     #[test]
     #[ignore]

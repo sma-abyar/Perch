@@ -192,6 +192,9 @@ svg {
   text-overflow: ellipsis;
   overflow: hidden;
 }
+#meta span:last-child {
+  flex: none;
+}
 #track {
   display: flex;
   gap: 2px;
@@ -314,6 +317,10 @@ main.right {
   touch-action: none;
   padding-block: 1px;
 }
+main:not(.top, .right, .bottom, .left) #stack:has(> .tile:only-child) {
+  display: grid;
+  align-items: center;
+}
 #full {
   width: 348px;
 }
@@ -330,6 +337,7 @@ main.right {
 }
 .tile {
   width: 100%;
+  min-width: 0;
   height: 30px;
   padding: 0 9px 0 5px;
   gap: 7px;
@@ -337,6 +345,7 @@ main.right {
   cursor: pointer;
 }
 .tile time {
+  flex: none;
   font-size: 11px;
 }
 .tile.review time {
@@ -404,7 +413,8 @@ main.right {
   }
 }
 
-.asking .ring:after {
+.asking .ring:after,
+.approval .ring:after {
   content: '?';
   color: #241808;
   font:
@@ -412,9 +422,12 @@ main.right {
     sans-serif;
   width: 13px;
   height: 13px;
-  top: -2px;
-  right: -4px;
+  top: -1px;
+  right: -2px;
   text-align: center;
+}
+.approval .ring:after {
+  content: '!';
 }
 .reply-note {
   color: #ffca7b;
@@ -503,6 +516,10 @@ button.choice[aria-pressed="true"]::before {
 }
 #stack.horizontal .tile {
   flex: 0 0 156px;
+}
+#stack.horizontal:not(.icons) .tile:last-child {
+  margin-right: -2px;
+  padding-right: 11px;
 }
 #stack.horizontal .tile.quiet {
   flex-basis: 86px;

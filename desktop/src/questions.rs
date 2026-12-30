@@ -4,12 +4,19 @@ use serde_json::Value;
 pub(crate) struct Question {
     #[serde(skip)]
     call: String,
+    #[serde(skip)]
+    approval_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) form: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     multiple: Option<[usize; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) permission: Option<String>,
+    // A review may be read-only. Only permission/form IDs enable a local reply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) review: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) revision: Option<u64>,
     #[serde(skip)]
     pub(crate) source: Option<Value>,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -51,19 +58,26 @@ fn add(list: &mut Vec<Question>, call: &str, data: &Value, asynchronous: bool) {
         let text = label(item)
             .or_else(|| label(data))
             .unwrap_or_else(|| "Input requested".into());
-        let options = item["options"]
+        let (options, mut hints): (Vec<_>, Vec<_>) = item["options"]
             .as_array()
             .into_iter()
             .flatten()
             .take(40)
-            .filter_map(label)
-            .collect();
+            .filter_map(|o| {
+                let hint = o["description"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(500)
+                    .collect::<String>();
+                Some((label(o)?, hint))
+            })
+            .unzip();
+        if hints.iter().all(String::is_empty) {
+            hints.clear();
+        }
         list.push(Question {
             call: call.into(),
-            form: None,
-            multiple: None,
-            permission: None,
-            source: None,
             description: item["description"]
                 .as_str()
                 .unwrap_or_default()
@@ -74,7 +88,8 @@ fn add(list: &mut Vec<Question>, call: &str, data: &Value, asynchronous: bool) {
             asynchronous,
             text,
             options,
-            hints: Vec::new(),
+            hints,
+            ..Default::default()
         });
     }
 }
@@ -93,19 +108,6 @@ pub(crate) fn forms(data: &Value) -> Vec<Question> {
                     if field["type"] == "boolean" {
                         q.options = vec!["Yes".into(), "No".into()];
                     }
-                    q.hints = field["options"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|o| {
-                            o["description"]
-                                .as_str()
-                                .unwrap_or_default()
-                                .chars()
-                                .take(500)
-                                .collect()
-                        })
-                        .collect();
                     if field["type"] == "multiselect" {
                         q.multiple = Some(bounds(field));
                     }
@@ -127,26 +129,34 @@ fn valid_id(id: &str) -> bool {
 
 pub(crate) fn permission(item: &Value) -> Option<Question> {
     let id = item["id"].as_str()?;
-    let action = item["action"].as_str()?;
+    let action = item["action"].as_str().unwrap_or_default();
     let resources = item["resources"]
-        .as_array()?
-        .iter()
-        .map(Value::as_str)
-        .collect::<Option<Vec<_>>>()?;
+        .as_array()
+        .and_then(|a| a.iter().map(Value::as_str).collect::<Option<Vec<_>>>());
     let message = item["message"].as_str().unwrap_or_default();
     let description = resources
+        .as_deref()
+        .unwrap_or_default()
         .iter()
         .copied()
         .chain([message])
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("\n");
-    let actionable = valid_id(id) && !action.trim().is_empty() && !description.trim().is_empty();
+    let actionable = resources.is_some()
+        && valid_id(id)
+        && !action.trim().is_empty()
+        && !description.trim().is_empty();
     Some(Question {
         call: id.to_owned(),
+        review: Some("Permission"),
         permission: actionable.then(|| id.to_owned()),
         source: actionable.then(|| item.clone()),
-        text: format!("Allow {}?", action.replace('_', " ")),
+        text: if action.trim().is_empty() {
+            "Review permission in OpenCode".into()
+        } else {
+            format!("Allow {}?", action.replace('_', " "))
+        },
         description,
         options: if actionable {
             vec!["Allow once".into(), "Deny".into()]
@@ -252,9 +262,28 @@ pub(crate) fn answers(form: &Value, picks: &[Vec<usize>]) -> Option<Value> {
     Some(serde_json::json!({"answer":answer}))
 }
 
+fn review(list: &mut Vec<Question>, id: &str, kind: &'static str, text: &str, reason: &Value) {
+    if !id.is_empty() && !list.iter().any(|q| q.call == id) {
+        list.push(Question {
+            call: id.into(),
+            review: Some(kind),
+            text: text.into(),
+            description: reason
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .take(1500)
+                .collect(),
+            ..Default::default()
+        });
+    }
+}
+
 fn finish(list: &mut Vec<Question>, id: &Value, receipt: bool) {
     if let Some(id) = id.as_str() {
-        list.retain(|q| q.call != id || (receipt && q.asynchronous))
+        list.retain(|q| {
+            (q.call != id && q.approval_id.as_deref() != Some(id)) || (receipt && q.asynchronous)
+        })
     }
 }
 
@@ -296,6 +325,11 @@ pub(crate) fn observe(list: &mut Vec<Question>, v: &Value, claude: bool) {
                         add(list, id, &part["input"], false)
                     }
                 }
+                Some("tool_use") if part["name"] == "ExitPlanMode" => {
+                    if let Some(id) = part["id"].as_str() {
+                        review(list, id, "Plan", "Review plan in Claude Code", &Value::Null)
+                    }
+                }
                 Some("tool_result") => finish(list, &part["tool_use_id"], false),
                 _ => (),
             }
@@ -306,28 +340,24 @@ pub(crate) fn observe(list: &mut Vec<Question>, v: &Value, claude: bool) {
         (Some("event_msg"), Some("turn_aborted" | "task_complete" | "task_started")) => {
             list.clear()
         }
-        (Some("event_msg"), Some("exec_approval_request" | "apply_patch_approval_request")) => {
+        (
+            Some("event_msg"),
+            Some("exec_approval_request" | "apply_patch_approval_request" | "request_permissions"),
+        ) => {
             let id = p["call_id"]
                 .as_str()
                 .or_else(|| p["approval_id"].as_str())
                 .unwrap_or("approval");
-            if !list.iter().any(|q| q.call == id) {
-                let text = if p["type"] == "exec_approval_request" {
-                    "Review command in Codex"
-                } else {
-                    "Review file changes in Codex"
-                };
-                list.push(Question {
-                    call: id.into(),
-                    text: text.into(),
-                    description: p["reason"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .chars()
-                        .take(1500)
-                        .collect(),
-                    ..Default::default()
-                });
+            let text = match p["type"].as_str() {
+                Some("exec_approval_request") => "Review command in Codex",
+                Some("apply_patch_approval_request") => "Review file changes in Codex",
+                _ => "Review permissions in Codex",
+            };
+            review(list, id, "Permission", text, &p["reason"]);
+            if let Some(alias) = p["approval_id"].as_str() {
+                if let Some(q) = list.iter_mut().find(|q| q.call == id) {
+                    q.approval_id = Some(alias.into());
+                }
             }
         }
         (
@@ -348,13 +378,18 @@ pub(crate) fn observe(list: &mut Vec<Question>, v: &Value, claude: bool) {
         (Some("event_msg"), Some("request_user_input")) => {
             add(list, p["call_id"].as_str().unwrap_or("request"), p, false)
         }
-        (Some("event_msg"), Some("user_input_response" | "request_user_input_response")) => {
-            finish(list, &p["call_id"], false)
-        }
+        (
+            Some("event_msg"),
+            Some(
+                "user_input_response"
+                | "request_user_input_response"
+                | "request_permissions_response",
+            ),
+        ) => finish(list, &p["call_id"], false),
         (Some("response_item"), Some("function_call" | "custom_tool_call"))
             if matches!(
                 p["name"].as_str(),
-                Some("request_user_input" | "request_user_input_async")
+                Some("request_user_input" | "request_user_input_async" | "request_permissions")
             ) =>
         {
             let raw = if p["arguments"].is_null() {
@@ -366,6 +401,16 @@ pub(crate) fn observe(list: &mut Vec<Question>, v: &Value, claude: bool) {
                 .as_str()
                 .and_then(|s| serde_json::from_str::<Value>(s).ok());
             if let Some(id) = p["call_id"].as_str() {
+                if p["name"] == "request_permissions" {
+                    review(
+                        list,
+                        id,
+                        "Permission",
+                        "Review permissions in Codex",
+                        &parsed.as_ref().unwrap_or(raw)["reason"],
+                    );
+                    return;
+                }
                 add(
                     list,
                     id,
@@ -517,10 +562,111 @@ mod tests {
         }
     }
     #[test]
+    fn plan_review_keeps_private_plan_out_of_widget_and_ends_on_result() {
+        let mut list = vec![];
+        let event = json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","name":"ExitPlanMode","id":"plan","input":{"plan":"private"}},
+            {"type":"tool_use","name":"AskUserQuestion","id":"q","input":{"questions":[{"question":"Where?","options":[{"label":"Here","description":"Current project"}]}]}}
+        ]}});
+        observe(&mut list, &event, true);
+        observe(&mut list, &event, true);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].review, Some("Plan"));
+        assert!(!serde_json::to_string(&list).unwrap().contains("private"));
+        observe(
+            &mut list,
+            &json!({"message":{"content":[{"type":"tool_result","tool_use_id":"plan","is_error":true}]}}),
+            true,
+        );
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].hints, ["Current project"]);
+        observe(
+            &mut list,
+            &json!({"type":"system","subtype":"turn_duration"}),
+            true,
+        );
+        assert!(list.is_empty());
+    }
+
+    #[test]
+    fn codex_permissions_resolve_by_approval_or_tool_id_without_dismissing_questions() {
+        let mut list = vec![];
+        observe(
+            &mut list,
+            &json!({"type":"event_msg","payload":{"type":"request_user_input","call_id":"q","questions":[{"question":"Pick?"}]}}),
+            false,
+        );
+        for ty in ["exec_approval_request", "apply_patch_approval_request"] {
+            observe(
+                &mut list,
+                &json!({"type":"event_msg","payload":{"type":ty,"call_id":"c","approval_id":"a","command":["private"]}}),
+                false,
+            );
+            assert_eq!(list[1].review, Some("Permission"));
+            assert!(!serde_json::to_string(&list).unwrap().contains("private"));
+            observe(
+                &mut list,
+                &json!({"type":"event_msg","payload":{"type":ty.replace("request","response"),"approval_id":"a"}}),
+                false,
+            );
+            assert_eq!(list.len(), 1);
+        }
+        observe(
+            &mut list,
+            &json!({"type":"response_item","payload":{"type":"function_call","call_id":"tool","name":"request_permissions","arguments":{"reason":"Use network"}}}),
+            false,
+        );
+        assert_eq!(list[1].description, "Use network");
+        observe(
+            &mut list,
+            &json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"tool"}}),
+            false,
+        );
+        assert_eq!(list.len(), 1);
+        observe(
+            &mut list,
+            &json!({"type":"event_msg","payload":{"type":"request_user_input_response","call_id":"q"}}),
+            false,
+        );
+        assert!(list.is_empty());
+    }
+
+    #[test]
+    fn unrecognized_permission_is_visible_but_not_actionable() {
+        let item = json!({"id":"p","action":"write","resources":[null],"message":"See app"});
+        let q = permission(&item).unwrap();
+        assert_eq!(q.review, Some("Permission"));
+        assert!(q.permission.is_none() && q.source.is_none());
+        assert!(decision(&item, 0).is_none());
+    }
+
+    #[test]
     fn opencode_fields() {
         let q = forms(&json!({"data":[{"id":"f","title":"Form","fields":[{"label":"Choice?"}]}]}));
         assert_eq!(q[0].text, "Choice?");
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires PERCH_CLAUDE_TRANSCRIPT with a Claude question or plan and its result"]
+fn replay_claude_requests() {
+    use std::io::BufRead;
+    let file = std::fs::File::open(std::env::var_os("PERCH_CLAUDE_TRANSCRIPT").unwrap()).unwrap();
+    let mut list = vec![];
+    let mut completed = 0;
+    for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        let before = list.len();
+        observe(&mut list, &v, true);
+        if list.len() < before && v["type"] == "user" {
+            completed += before - list.len();
+        }
+    }
+    assert!(completed > 0);
+    println!("Claude requests resolved by matching tool results: {completed}");
 }
 
 #[cfg(test)]
