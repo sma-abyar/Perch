@@ -1,6 +1,6 @@
 {
   "productName": "Perch",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "identifier": "app.perch.island",
   "build": {
     "frontendDist": "ui"
@@ -28,9 +28,18 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Perch contributors",
     "icon": [
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/hooks.nsh"
+      }
+    }
   }
 }

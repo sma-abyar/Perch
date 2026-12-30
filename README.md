@@ -10,7 +10,7 @@ It comes in two forms:
 
 | Form | Version | Needs OpenCode Desktop? | How to get it |
 | --- | --- | --- | --- |
-| Standalone desktop widget | 0.5.0 | No | [Build 0.5.0 from source](desktop/README.md#build-from-the-repository-root) or check [GitHub Releases](https://github.com/sma-abyar/Perch/releases) |
+| Standalone desktop widget | 0.5.1 | No | Installer `Perch-0.5.1-windows-x64-setup.exe` (or portable exe) from [GitHub Releases](https://github.com/sma-abyar/Perch/releases), or [build from source](desktop/README.md#build-from-the-repository-root) |
 | OpenCode (Rune) plugin | 0.2.1 | Yes | `perch-0.2.1.zip` (see [Install](#calibrated-installation-from-the-checkout-windows-powershell-7) below) |
 
 ## What it does
@@ -24,14 +24,14 @@ It comes in two forms:
 
 ## Get it and run it
 
-- **Standalone widget** runs on Windows 10/11 with WebView2. Launch the portable executable from a stable folder. Launching it again shows a hidden widget. OpenCode events connect automatically when its local service is available. For Codex and Claude Code use the tray menu to install [optional event hooks](desktop/README.md#event-hooks). Review Perch commands in Codex with `/hooks`.
+- **Standalone widget:** download `Perch-0.5.1-windows-x64-setup.exe` from the [v0.5.1 release](https://github.com/sma-abyar/Perch/releases/tag/v0.5.1) and run it. It installs per-user with Start Menu and desktop shortcuts and an uninstall entry, and enables Start with Windows on first run (launching hidden in the tray; toggle it in the tray menu) — no need to run a downloaded `.exe` by hand. A portable `Perch-0.5.1-windows-x64.exe` (no installer, no autostart registration) is published alongside it. Runs on Windows 10/11 with WebView2. OpenCode events connect automatically when its local service is available. For Codex and Claude Code use the tray menu to install [optional event hooks](desktop/README.md#event-hooks). Review Perch commands in Codex with `/hooks`.
 - **OpenCode plugin:** unpack `perch-0.2.1.zip` into the OpenCode Desktop plugin folder and restart OpenCode Desktop — full steps under [Install](#install) below. The plugin starts hidden; open it with **Perch: Show / Hide Perch** from the command palette.
 
 ## Remove the standalone app
 
-Remove any installed hooks using the tray menu before quitting Perch and deleting the executable and `%LOCALAPPDATA%\app.perch.island`. Plugin removal is covered under [Uninstall](#uninstall) below.
+Uninstall Perch from Windows Settings → Apps (this removes the shortcuts, the Start-with-Windows entry and the installed files). If you installed Codex or Claude Code hooks, remove them from the tray menu first. For a portable copy, quit Perch, remove any hooks, then delete the `.exe` and `%LOCALAPPDATA%\app.perch.island`. Plugin removal is covered under [Uninstall](#uninstall) below.
 
-## Standalone Windows widget · 0.5.0
+## Standalone Windows widget · 0.5.1
 
 Run **dist/Perch.exe** or [build it from source](desktop/README.md). Click the slim strip at the top of the screen to see agent sessions. Use **Collapse** for compact rows or **Icons** for status rings alone. Drag a logo to dock. Use the tray menu to reset, hide or quit.
 

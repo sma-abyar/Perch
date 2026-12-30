@@ -209,7 +209,11 @@ pub fn layout(
     mode: String,
 ) -> Result<[bool; 4]> {
     let e = bounds(&window, width, height, &mode)?;
-    if (mode == "restore" || mode == "reset") && !(hidden.0 && mode == "restore") {
+    // Launched by the startup entry: positioning (SetWindowPos) surfaces the
+    // window, so re-hide after every layout until the user shows it.
+    if hidden.0.load(std::sync::atomic::Ordering::SeqCst) && mode != "reset" {
+        let _ = window.hide();
+    } else if mode == "restore" || mode == "reset" {
         window.show().map_err(err)?
     }
     Ok(e)

@@ -1,4 +1,4 @@
-# Perch for Windows 0.5.0
+# Perch for Windows 0.5.1
 
 The standalone widget runs independently of OpenCode. It needs Windows 10/11 and the WebView2 runtime. Only one instance runs at a time. Launch the executable again to show a hidden widget.
 
@@ -61,6 +61,8 @@ cargo build --manifest-path desktop/Cargo.toml --release --locked
 New-Item -ItemType Directory -Force dist
 Copy-Item desktop/target/release/perch.exe dist/Perch.exe
 ```
+
+To build the NSIS installer (`Perch_<version>_x64-setup.exe` under `desktop/target/release/bundle/nsis/`), install the Tauri CLI (`npm install -g @tauri-apps/cli@^2`) and run `tauri build --bundles nsis --ci` from `desktop/`. The installer is per-user, embeds the WebView2 bootstrapper, and its uninstall hook removes the Start-with-Windows entry.
 
 For a live read-only smoke test, run `cargo test --manifest-path desktop/Cargo.toml --locked -- --ignored local_sources --nocapture` during a local Codex Desktop turn. To replay completed requests, set `PERCH_REPLAY` to a Codex rollout containing an answered async question and `PERCH_CLAUDE_TRANSCRIPT` to a Claude transcript with an answered question or plan review. Run the same command with `replay_async_question replay_claude_requests` in place of `local_sources`. These tests print only source names, states and counts.
 

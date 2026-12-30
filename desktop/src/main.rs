@@ -59,8 +59,14 @@ struct Row {
     at: i64,
 }
 type Hub = Arc<Mutex<[Vec<Row>; 3]>>;
-// True when launched by the Windows startup entry: stay hidden in the tray.
-pub struct AutostartHidden(pub bool);
+// True when launched by the Windows startup entry: stay hidden in the tray
+// until the user shows the widget (tray, hotkey, toast click, second launch).
+pub struct AutostartHidden(pub std::sync::atomic::AtomicBool);
+fn disarm_autostart(a: &tauri::AppHandle) {
+    if let Some(s) = a.try_state::<AutostartHidden>() {
+        s.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 #[tauri::command]
 fn hide(window: tauri::WebviewWindow) {
     let _ = window.hide();
@@ -177,6 +183,7 @@ async fn reply_choice(
     .map_err(|_| "Reply failed")?
 }
 fn toggle(a: &tauri::AppHandle) {
+    disarm_autostart(a);
     if let Some(w) = a.get_webview_window("main") {
         if w.is_visible().unwrap_or(false) {
             let _ = w.hide();
@@ -220,6 +227,7 @@ fn main() {
     let notifier = Arc::new(Mutex::new(notify::Notifier::new()));
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|a, _, _| {
+            disarm_autostart(a);
             if let Some(w) = a.get_webview_window("main") {
                 let _ = w.show();
             }
@@ -231,7 +239,9 @@ fn main() {
                 .args(vec!["--autostart"])
                 .build(),
         )
-        .manage(AutostartHidden(autostart_hidden))
+        .manage(AutostartHidden(std::sync::atomic::AtomicBool::new(
+            autostart_hidden,
+        )))
         .manage(hub.clone())
         .manage(dock::Position::default())
         .manage(usage.clone())
@@ -382,6 +392,7 @@ fn main() {
                         "claude-add" => hooks::configure("claude", true),
                         "claude-remove" => hooks::configure("claude", false),
                         "reset" => {
+                            disarm_autostart(a);
                             if let Some(w) = a.get_webview_window("main") {
                                 let _ = w.eval("resetPosition()");
                             }
@@ -454,6 +465,7 @@ fn main() {
                             return;
                         }
                         let key = state.lock().unwrap().last_target.take();
+                        disarm_autostart(&click_app);
                         if let Some(w) = click_app.get_webview_window("main") {
                             let _ = w.show();
                             if let Some(key) = key {

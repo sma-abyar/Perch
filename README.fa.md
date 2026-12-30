@@ -12,7 +12,7 @@ Perch برای توسعه‌دهندگانی ساخته شده که با Codex،
 
 | نسخه | ورژن | نیازمند OpenCode Desktop است؟ | روش دریافت |
 | --- | --- | --- | --- |
-| ویجت مستقل دسکتاپ | 0.5.0 | نه | [بیلد 0.5.0 از سورس](desktop/README.md#build-from-the-repository-root) یا بررسی [GitHub Releases](https://github.com/sma-abyar/Perch/releases) |
+| ویجت مستقل دسکتاپ | 0.5.1 | نه | نصب‌کننده `Perch-0.5.1-windows-x64-setup.exe` (یا نسخه portable) از [GitHub Releases](https://github.com/sma-abyar/Perch/releases) یا [بیلد از سورس](desktop/README.md#build-from-the-repository-root) |
 | پلاگین OpenCode (Rune) | 0.2.1 | بله | فایل `perch-0.2.1.zip` (مراحل نصب در README انگلیسی، بخش Install) |
 
 ## چه کار می‌کند؟
@@ -27,12 +27,12 @@ Perch برای توسعه‌دهندگانی ساخته شده که با Codex،
 
 ## دانلود و اجرا
 
-- **نسخه مستقل** روی Windows 10/11 با WebView2 اجرا می‌شود. فایل portable را از یک پوشه ثابت اجرا کنید؛ اجرای دوباره آن، ویجت پنهان را نشان می‌دهد. اتصال به رویدادهای OpenCode وقتی سرویس محلی آن در دسترس باشد خودکار انجام می‌شود. برای Codex و Claude Code از منوی سینی سیستم [هوک‌های رویداد اختیاری](desktop/README.md#event-hooks) را نصب کنید. دستورات Perch را در Codex با `/hooks` بررسی کنید.
+- **نسخه مستقل:** فایل `Perch-0.5.1-windows-x64-setup.exe` را از [صفحه انتشار v0.5.1](https://github.com/sma-abyar/Perch/releases/tag/v0.5.1) دانلود و اجرا کنید. برنامه برای کاربر فعلی نصب می‌شود، میانبر منوی استارت و دسکتاپ و ورودی حذف (uninstall) ساخته می‌شود و در اولین اجرا، شروع خودکار با ویندوز فعال می‌شود (پنهان در سینی سیستم؛ از منوی سینی قابل تغییر است) — دیگر لازم نیست فایل exe دانلودشده را هر بار دستی اجرا کنید. نسخه portable یعنی `Perch-0.5.1-windows-x64.exe` هم کنار آن منتشر می‌شود. نیازمند Windows 10/11 و WebView2 است. اتصال به رویدادهای OpenCode وقتی سرویس محلی آن در دسترس باشد خودکار انجام می‌شود. برای Codex و Claude Code از منوی سینی سیستم [هوک‌های رویداد اختیاری](desktop/README.md#event-hooks) را نصب کنید. دستورات Perch را در Codex با `/hooks` بررسی کنید.
 - **پلاگین OpenCode:** فایل `perch-0.2.1.zip` را در پوشه پلاگین OpenCode Desktop از حالت فشرده خارج کنید و OpenCode Desktop را دوباره راه‌اندازی کنید؛ مراحل کامل در بخش Install در [README انگلیسی](README.md#install) است. پلاگین به‌صورت مخفی شروع می‌شود؛ برای باز کردنش از Command Palette دستور **Perch: Show / Hide Perch** را اجرا کنید.
 
 ## حذف برنامه
 
-- **نسخه مستقل:** قبل از بستن Perch و حذف فایل اجرایی و پوشه `%LOCALAPPDATA%\app.perch.island`، هوک‌های نصب‌شده را از منوی سینی سیستم حذف کنید.
+- **نسخه مستقل:** از مسیر Settings → Apps در ویندوز، Perch را حذف نصب کنید (میانبرها، ورودی شروع خودکار و فایل‌های نصب‌شده حذف می‌شوند). اگر هوک Codex یا Claude Code نصب کرده‌اید، اول آن‌ها را از منوی سینی حذف کنید. برای نسخه portable: Perch را ببندید، هوک‌ها را حذف کنید، سپس فایل exe و پوشه `%LOCALAPPDATA%\app.perch.island` را پاک کنید.
 - **پلاگین:** در بخش Settings → Extensions → Plugins آن را غیرفعال کنید و پوشه پلاگین را حذف کنید؛ جزئیات در بخش Uninstall در [README انگلیسی](README.md#uninstall) است.
 
 ## جزئیات فنی و محدودیت‌ها

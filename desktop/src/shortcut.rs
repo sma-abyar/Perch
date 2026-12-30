@@ -97,6 +97,9 @@ impl Shortcut {
                     break;
                 }
                 if msg.message == WM_HOTKEY {
+                    if let Some(s) = app.try_state::<crate::AutostartHidden>() {
+                        s.0.store(false, std::sync::atomic::Ordering::SeqCst);
+                    }
                     if let Some(w) = app.get_webview_window("main") {
                         let _ = w.show();
                         let _ = w.eval("window.__perchHotkey && window.__perchHotkey()");

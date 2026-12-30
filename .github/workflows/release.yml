@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag, e.g. v0.4.2 (must equal v + desktop/Cargo.toml version)"
+        description: "Release tag, e.g. v0.5.1 (must equal v + desktop/Cargo.toml version)"
         required: true
         type: string
 
@@ -45,8 +45,13 @@ jobs:
           node --test
           node scripts/validate.mjs
 
-      - name: Build Windows desktop app
-        run: cargo build --release --locked --manifest-path desktop/Cargo.toml
+      - name: Build Windows desktop app and NSIS installer
+        shell: pwsh
+        run: |
+          npm install -g @tauri-apps/cli@^2
+          Push-Location desktop
+          tauri build --bundles nsis --ci
+          Pop-Location
 
       - name: Package OpenCode plugin
         shell: pwsh
@@ -58,6 +63,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path release | Out-Null
           Copy-Item 'desktop/target/release/perch.exe' "release/Perch-${{ steps.version.outputs.app }}-windows-x64.exe"
+          Copy-Item (Get-ChildItem 'desktop/target/release/bundle/nsis/*-setup.exe' | Select-Object -First 1).FullName "release/Perch-${{ steps.version.outputs.app }}-windows-x64-setup.exe"
           Copy-Item "dist/perch-${{ steps.version.outputs.plugin }}.zip" "release/perch-plugin-${{ steps.version.outputs.plugin }}.zip"
           Copy-Item "dist/perch-${{ steps.version.outputs.plugin }}-monitor-only.zip" "release/perch-plugin-${{ steps.version.outputs.plugin }}-monitor-only.zip"
           Get-ChildItem release -File | Where-Object Name -notlike '*.sha256' | ForEach-Object {
