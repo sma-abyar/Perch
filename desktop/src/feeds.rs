@@ -285,7 +285,8 @@ impl Log {
         }
         let meta = if self.claude { v } else { p };
         if let Some(s) = meta["cwd"].as_str() {
-            r.project = name(s)
+            r.project = name(s);
+            r.dir = s.to_string();
         }
         if typ == "custom-title" || typ == "ai-title" {
             if let Some(title) = v["customTitle"].as_str().or_else(|| v["aiTitle"].as_str()) {
@@ -962,6 +963,7 @@ pub fn opencode(previous: &[Row]) -> Vec<Row> {
                 agent: "OpenCode".into(),
                 terminal: false,
                 project: name(v["location"]["directory"].as_str().unwrap_or("")),
+                dir: v["location"]["directory"].as_str().unwrap_or("").into(),
                 state: state.into(),
                 start,
                 at,

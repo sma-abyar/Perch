@@ -127,6 +127,38 @@ function rowLabel(r) {
 const statusText = (r) => reviewKind(r) || (question(r) ? 'Question' : labels[r.state])
 const isLive = (r) => r.state === 'running' || r.state === 'review'
 const title = (r) => r.title || r.project || r.agent
+// Per-project color mark: derived from the full project path so similar
+// names in different folders differ. Clicking the dot cycles the color
+// (auto -> palette -> off); the tray menu toggles colors globally.
+const PALETTE = ['#7dd3fc', '#f9a8d4', '#86efac', '#fde68a', '#c4b5fd', '#fdba74', '#5eead4', '#fca5a5']
+let projOff = localStorage.getItem('projColorsOff') === '1'
+let projOverrides = {}
+try { projOverrides = JSON.parse(localStorage.getItem('projColors') || '{}') } catch { projOverrides = {} }
+function projIndex(key) {
+  let h = 0
+  for (const ch of key) h = (h * 31 + ch.codePointAt(0)) >>> 0
+  return h % PALETTE.length
+}
+function projColor(r) {
+  const key = r.dir || r.project || ''
+  if (!key || projOff) return ''
+  const stored = projOverrides[key]
+  if (stored === -1) return ''
+  return PALETTE[stored ?? projIndex(key)]
+}
+function cycleProjColor(key) {
+  const order = [undefined, ...PALETTE.keys(), -1]
+  const next = order[(order.indexOf(projOverrides[key]) + 1) % order.length]
+  if (next === undefined) delete projOverrides[key]
+  else projOverrides[key] = next
+  localStorage.setItem('projColors', JSON.stringify(projOverrides))
+  return refresh()
+}
+window.__perchToggleProjColors = () => {
+  projOff = !projOff
+  localStorage.setItem('projColorsOff', projOff ? '1' : '0')
+  return refresh()
+}
 // Keep the same short identifier across views when names alone are ambiguous.
 function sessionName(r) {
   const name = title(r)
@@ -368,6 +400,7 @@ function drawStack() {
     btn.title = label
     btn.setAttribute('aria-label', label)
     btn.className = 'tile ' + r.state + (reviewKind(r) ? ' approval' : question(r) ? ' asking' : '')
+    btn.style.setProperty('--proj', projColor(r) || 'transparent')
     btn.children[1].textContent = sessionName(r)
     btn.children[2].textContent = r.state === 'review' ? rowLabel(r) : clock(r)
   }
@@ -635,8 +668,18 @@ function draw() {
       const btn = node('button', '', 'row ' + r.state)
       btn.dataset.session = r.id
       btn.title = description(r)
+      const dot = node('span', '', 'proj-dot')
+      const pkey = r.dir || r.project || ''
+      dot.style.background = projColor(r) || '#555'
+      dot.style.display = pkey && !projOff ? '' : 'none'
+      dot.title = pkey
+      dot.onclick = (e) => {
+        e.stopPropagation()
+        if (pkey) return cycleProjColor(pkey)
+      }
       btn.append(
         logo(r.agent),
+        dot,
         node('bdi', sessionName(r), 'name'),
         node(
           'bdi',

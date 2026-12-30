@@ -233,7 +233,7 @@ test('stopping one agent removes only its live icon and freezes its label', asyn
   assert.equal(ids.stack.children[0].children[1].textContent, 'Thread two')
   await ids.stack.children[0].onclick()
   await context.tick()
-  assert.equal(ids.rows.children[0].children[3].textContent, 'Stopped')
+  assert.equal(ids.rows.children[0].children[4].textContent, 'Stopped')
   ids.back.onclick()
   assert.equal(ids.rows.children.length, 1)
 })
@@ -586,8 +586,8 @@ test('same-title requests keep their identities and distinguish questions from a
   assert.equal(ids.meta.children[1].textContent, 'Permission')
   assert.match(ids.reply.children[0].textContent, /Review in Codex/)
   await context.refresh('')
-  assert.equal(ids.rows.children[0].children[1].textContent, ask.children[1].textContent)
-  assert.equal(ids.rows.children[1].children[3].textContent, 'Review')
+  assert.equal(ids.rows.children[0].children[2].textContent, ask.children[1].textContent)
+  assert.equal(ids.rows.children[1].children[4].textContent, 'Review')
 })
 
 test('a click during hover resize opens the intended request and does not change compact mode', async () => {
@@ -692,6 +692,25 @@ test('global shortcut opens the oldest request from collapsed, or the overview w
   await empty.context.window.__perchHotkey()
   assert.equal(empty.ids.full.hidden, false)
   assert.equal(empty.ids.queue.hidden, true)
+})
+
+test('project colors differ by full path, cycle on dot click, and hide globally', async () => {
+  const rows = [
+    {...run('a'), project: 'Perch', dir: 'C:\\work\\Perch'},
+    {...run('b'), project: 'Perch', dir: 'D:\\archive\\Perch'},
+    {...run('c'), project: 'Perch', dir: 'C:\\work\\Perch'},
+  ]
+  const {ids, context} = await boot(rows)
+  await ids.stack.children[0].onclick()
+  const dots = ids.rows.children.map(r => r.children[1])
+  assert.notEqual(dots[0].style.background, dots[1].style.background)
+  assert.equal(dots[0].style.background, dots[2].style.background)
+  assert.equal(dots[0].title, 'C:\\work\\Perch')
+  const before = dots[0].style.background
+  await dots[0].onclick({stopPropagation() {}})
+  assert.notEqual(ids.rows.children[0].children[1].style.background, before)
+  await context.window.__perchToggleProjColors()
+  assert.equal(ids.rows.children[0].children[1].style.display, 'none')
 })
 
 test('changing one OpenCode form invalidates only that selection and its stale send button', async () => {

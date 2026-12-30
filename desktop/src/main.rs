@@ -52,6 +52,7 @@ struct Row {
     #[serde(skip)]
     finished: std::collections::HashSet<String>,
     project: String,
+    dir: String,
     state: String,
     start: i64,
     at: i64,
@@ -264,6 +265,10 @@ fn main() {
                 .item(&notify_toggle)
                 .item(&notify_sound)
                 .item(&shortcut_item)
+                .item(
+                    &MenuItem::with_id(app, "proj-colors", "Toggle project colors", true, None::<&str>)
+                        .map_err(|e| e.to_string())?,
+                )
                 .separator()
                 .text("codex-add", "Install / update Codex hooks…")
                 .text("codex-remove", "Remove Codex hooks…")
@@ -301,7 +306,14 @@ fn main() {
                             hotkey_menu.stop();
                             a.exit(0)
                         }
-                        "shortcut" => {
+                        "proj-colors" => {
+                        if let Some(w) = a.get_webview_window("main") {
+                            let _ = w.eval(
+                                "window.__perchToggleProjColors && window.__perchToggleProjColors()",
+                            );
+                        }
+                    }
+                    "shortcut" => {
                             let next = hotkey_menu.cycle();
                             shortcut::save_preset(&shortcut_path_menu, next);
                             let _ = shortcut_label_item.set_text(format!(
