@@ -234,12 +234,14 @@ svg {
 #rows {
   margin: 0 6px;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: #505050 transparent;
-  max-height: 155px;
+  scrollbar-width: none;
+  max-height: 170px;
+}
+#rows::-webkit-scrollbar {
+  display: none;
 }
 .row {
-  height: 31px;
+  height: 34px;
   width: 100%;
   gap: 9px;
   padding: 0 8px;
@@ -247,7 +249,7 @@ svg {
 }
 button.row {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) 86px 46px 13px;
+  grid-template-columns: 16px 7px minmax(0, 1fr) 86px 46px 13px;
   column-gap: 8px;
 }
 button.row time {
@@ -258,7 +260,7 @@ button.row time {
 }
 .name, .action {
   min-width: 0;
-  line-height: 20px;
+  line-height: 22px;
 }
 .action {
   color: #aaa;

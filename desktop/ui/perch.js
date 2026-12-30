@@ -713,7 +713,7 @@ function draw() {
     sel ? 'All sessions' : activeOnly ? 'Show all' : 'Active only',
   )
   $('quiet').replaceChildren(icon('hide'), 'Hide')
-  let content = 31 * Math.min(box.children.length, 5)
+  let content = 34 * Math.min(box.children.length, 5)
   if (question(sel)) {
     // During opening the panel is still hidden. Measure at its final width
     // in this frame, before the native window starts expanding.
