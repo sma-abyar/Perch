@@ -17,6 +17,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager,
 };
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
 #[derive(Default, Clone, serde::Serialize)]
@@ -58,6 +59,8 @@ struct Row {
     at: i64,
 }
 type Hub = Arc<Mutex<[Vec<Row>; 3]>>;
+// True when launched by the Windows startup entry: stay hidden in the tray.
+pub struct AutostartHidden(pub bool);
 #[tauri::command]
 fn hide(window: tauri::WebviewWindow) {
     let _ = window.hide();
@@ -204,13 +207,14 @@ impl Reviews {
     }
 }
 fn main() {
-    let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(std::ffi::OsStr::new("--perch-hook")) {
-        if let Some(provider) = args.next().and_then(|v| v.into_string().ok()) {
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if argv.first().map(|v| v.as_os_str()) == Some(std::ffi::OsStr::new("--perch-hook")) {
+        if let Some(provider) = argv.get(1).and_then(|v| v.clone().into_string().ok()) {
             hooks::forward(&provider);
         }
         return;
     }
+    let autostart_hidden = argv.iter().any(|v| v.as_os_str() == "--autostart");
     let hub = Hub::default();
     let usage = GoUsage::default();
     let notifier = Arc::new(Mutex::new(notify::Notifier::new()));
@@ -221,6 +225,13 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .app_name("Perch")
+                .args(vec!["--autostart"])
+                .build(),
+        )
+        .manage(AutostartHidden(autostart_hidden))
         .manage(hub.clone())
         .manage(dock::Position::default())
         .manage(usage.clone())
@@ -235,6 +246,22 @@ fn main() {
             dock::drag
         ])
         .setup(move |app| {
+            // Start with Windows on first run (hidden in the tray); the tray
+            // toggle below is the user's persistent choice after that.
+            let marker = app
+                .handle()
+                .path()
+                .app_local_data_dir()
+                .unwrap_or_default()
+                .join("autostart-default.txt");
+            if !marker.exists() {
+                let _ = app.autolaunch().enable();
+                let _ = std::fs::write(&marker, "1");
+            }
+            let autostart_item =
+                CheckMenuItemBuilder::with_id("autostart-toggle", "Start with Windows")
+                    .checked(app.autolaunch().is_enabled().unwrap_or(false))
+                    .build(app)?;
             let shortcut_path = app
                 .path()
                 .app_local_data_dir()
@@ -265,6 +292,7 @@ fn main() {
                 .item(&notify_toggle)
                 .item(&notify_sound)
                 .item(&shortcut_item)
+                .item(&autostart_item)
                 .item(
                     &MenuItem::with_id(app, "proj-colors", "Toggle project colors", true, None::<&str>)
                         .map_err(|e| e.to_string())?,
@@ -298,6 +326,7 @@ fn main() {
                     let state = notifier.clone();
                     let toggle_item = notify_toggle.clone();
                     let sound_item = notify_sound.clone();
+                    let autostart_item_menu = autostart_item.clone();
                     let hotkey_menu = hotkey.clone();
                     let shortcut_path_menu = shortcut_path.clone();
                     let shortcut_label_item = shortcut_item.clone();
@@ -306,7 +335,17 @@ fn main() {
                             hotkey_menu.stop();
                             a.exit(0)
                         }
-                        "proj-colors" => {
+                        "autostart-toggle" => {
+                        let on = !a.autolaunch().is_enabled().unwrap_or(false);
+                        if on {
+                            let _ = a.autolaunch().enable();
+                        } else {
+                            let _ = a.autolaunch().disable();
+                        }
+                        let _ = autostart_item_menu
+                            .set_checked(a.autolaunch().is_enabled().unwrap_or(on));
+                    }
+                    "proj-colors" => {
                         if let Some(w) = a.get_webview_window("main") {
                             let _ = w.eval(
                                 "window.__perchToggleProjColors && window.__perchToggleProjColors()",

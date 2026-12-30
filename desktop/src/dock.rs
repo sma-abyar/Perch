@@ -201,9 +201,15 @@ fn bounds(w: &WebviewWindow, width: i32, height: i32, mode: &str) -> Result<[boo
     Ok(edges)
 }
 #[tauri::command]
-pub fn layout(window: WebviewWindow, width: i32, height: i32, mode: String) -> Result<[bool; 4]> {
+pub fn layout(
+    window: WebviewWindow,
+    hidden: tauri::State<crate::AutostartHidden>,
+    width: i32,
+    height: i32,
+    mode: String,
+) -> Result<[bool; 4]> {
     let e = bounds(&window, width, height, &mode)?;
-    if mode == "restore" || mode == "reset" {
+    if (mode == "restore" || mode == "reset") && !(hidden.0 && mode == "restore") {
         window.show().map_err(err)?
     }
     Ok(e)
