@@ -126,6 +126,11 @@ function rowLabel(r) {
 }
 const statusText = (r) => reviewKind(r) || (question(r) ? 'Question' : labels[r.state])
 const isLive = (r) => r.state === 'running' || r.state === 'review'
+// A finished session stays in the strip briefly with a green tick so its
+// completion is visible even when Perch notifications are muted.
+const DONE_TTL = 180000
+const recentlyDone = (r) =>
+  r.state === 'done' && r.at > 0 && Date.now() - r.at < DONE_TTL
 const title = (r) => r.title || r.project || r.agent
 // Per-project color mark: derived from the full project path so similar
 // names in different folders differ. Clicking the dot cycles the color
@@ -181,7 +186,7 @@ const stack = $('stack'),
 const horizontal = () => edges[0] || edges[2]
 const iconsOnly = () => mini && !hovering
 function compactSize(icons = iconsOnly()) {
-  const active = rows.filter(isLive).length
+  const active = rows.filter(r => isLive(r) || recentlyDone(r)).length
   const n = Math.max(1, active)
   const unit = icons ? 30 : active ? 156 : 86
   if (horizontal())
@@ -362,7 +367,7 @@ function timerText(r) {
   return clock(r)
 }
 function drawStack() {
-  const active = rows.filter(isLive)
+  const active = rows.filter(r => isLive(r) || recentlyDone(r))
   const items = active.length
     ? active
     : [{ agent: '', id: 'idle', state: 'quiet', title: 'Perch' }]
@@ -406,6 +411,14 @@ function drawStack() {
     btn.title = label
     btn.setAttribute('aria-label', label)
     btn.className = 'tile ' + r.state + (reviewKind(r) ? ' approval' : question(r) ? ' asking' : '')
+    const ringEl = btn.children[0]
+    if (r.state === 'done' && !ringEl.dataset.tick) {
+      ringEl.dataset.tick = '1'
+      ringEl.append(node('span', '✓', 'done-tick'))
+    } else if (r.state !== 'done' && ringEl.dataset.tick) {
+      delete ringEl.dataset.tick
+      ringEl.lastChild?.remove()
+    }
     btn.style.setProperty('--proj', projColor(r) || 'transparent')
     btn.children[1].textContent = sessionName(r)
     btn.children[2].textContent = r.state === 'review' ? rowLabel(r) : clock(r)
@@ -1084,6 +1097,11 @@ async function poll() {
     await refresh(current() ? selected : '')
   } else {
     if (!expanded) {
+      if (rows.some((r) => r.state === 'done' && Date.now() - r.at >= DONE_TTL &&
+          Array.from(stack.children).some((b) => b.dataset.session === r.id))) {
+        await refresh('')
+        return
+      }
       const active = rows.filter(isLive)
       Array.from(stack.children).forEach((btn, i) => {
         if (active[i]?.state === 'running')

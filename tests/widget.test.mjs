@@ -713,6 +713,29 @@ test('project colors differ by full path, cycle on dot click, and hide globally'
   assert.equal(ids.rows.children[0].children[1].style.display, 'none')
 })
 
+test('recently finished sessions keep a green tick in the strip for a few minutes', async () => {
+  const done = {...run('done1', 'done'), start: Date.now() - 120000, at: Date.now() - 60000}
+  const old = {...run('old1', 'done'), start: Date.now() - 300000, at: Date.now() - 200000}
+  const rows = [run('live'), done, old]
+  const {ids, context} = await boot(rows)
+  assert.equal(ids.stack.children.length, 2)
+  const ring = ids.stack.children[1].children[0]
+  assert.equal(ring.children.length, 2)
+  assert.equal(ring.children[1].textContent, '✓')
+  assert.equal(ring.children[1].className, 'done-tick')
+  // Once the finish is older than the TTL the tile leaves the strip on its own.
+  done.at -= 200000
+  await context.tick()
+  assert.equal(ids.stack.children.length, 1)
+  // A new run of the same session has no tick.
+  done.state = 'running'
+  done.start = Date.now()
+  done.at = Date.now()
+  await context.tick()
+  assert.equal(ids.stack.children.length, 2)
+  assert.equal(ids.stack.children[1].children[0].children.length, 1)
+})
+
 test('changing one OpenCode form invalidates only that selection and its stale send button', async () => {
   const questions = ['a','b'].map(form => ({form, revision:1, text:'Pick', options:['Yes','No']}))
   const row = {...run('s','review'),agent:'OpenCode',questions}

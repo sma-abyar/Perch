@@ -4,7 +4,7 @@ The standalone widget runs independently of OpenCode. It needs Windows 10/11 and
 
 ## Use
 
-- Click any compact row to expand. **Collapse** shows one row per active session. **Icons** shows only the logos. Blue rings indicate work in progress and amber rings indicate review. At the top and bottom the strip runs horizontally. At the sides it stacks vertically. Scroll to reach additional sessions. Hover over icon mode to preview labels and move away to restore the icons. Perch remembers the last compact choice.
+- Click any compact row to expand. **Collapse** shows one row per active session. **Icons** shows only the logos. Blue rings indicate work in progress and amber rings indicate review. At the top and bottom the strip runs horizontally. At the sides it stacks vertically. Scroll to reach additional sessions. Hover over icon mode to preview labels and move away to restore the icons. Perch remembers the last compact choice. A session that just finished stays in the strip for three minutes with a small green tick at the corner of its icon, then leaves on its own.
 - Click the timer or label to expand. Five rows fit at once. Scroll for more, select a row for details and use Escape to go back.
 - Drag the icon at the left. Release within 32 logical pixels of a monitor work area edge to attach. The strip opens inward and respects the taskbar. Windows reduced motion disables the spring.
 - Choose **Active only** to filter out earlier sessions. **Hide** keeps monitoring in the tray. Left-click the tray icon to toggle visibility or right-click for **Reset position** and **Quit Perch**.
