@@ -285,6 +285,16 @@ async function stepQueue() {
   const el = groupEls.get(item.key)
   if (el?.offsetTop) $('rows').scrollTop = Math.max(0, el.offsetTop - 8)
 }
+window.__perchOpenItem = async (key) => {
+  const items = pendingItems()
+  const item = items.find(it => it.key === key) ||
+    items.find(it => it.row.id === key.split('\0')[1])
+  openItem = item?.key || ''
+  if (!expanded) {
+    selected = item?.row.id || ''
+    await toggle()
+  } else await refresh(item?.row.id || '')
+}
 function waitLabel(item) {
   const since = item.fields[0].since || pendingSince.get(item.key)
   if (!since) return ''

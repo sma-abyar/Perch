@@ -3,6 +3,7 @@ mod chat;
 mod dock;
 mod feeds;
 mod hooks;
+mod notify;
 mod opencode_events;
 mod questions;
 use std::{
@@ -11,10 +12,11 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    menu::MenuBuilder,
+    menu::{CheckMenuItemBuilder, MenuBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager,
 };
+use tauri_plugin_notification::NotificationExt;
 
 #[derive(Default, Clone, serde::Serialize)]
 struct Activity {
@@ -209,12 +211,14 @@ fn main() {
     }
     let hub = Hub::default();
     let usage = GoUsage::default();
+    let notifier = Arc::new(Mutex::new(notify::Notifier::new()));
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|a, _, _| {
             if let Some(w) = a.get_webview_window("main") {
                 let _ = w.show();
             }
         }))
+        .plugin(tauri_plugin_notification::init())
         .manage(hub.clone())
         .manage(dock::Position::default())
         .manage(usage.clone())
@@ -229,9 +233,18 @@ fn main() {
             dock::drag
         ])
         .setup(move |app| {
+            let notify_toggle = CheckMenuItemBuilder::with_id("notify-toggle", "Notifications")
+                .checked(true)
+                .build(app)?;
+            let notify_sound = CheckMenuItemBuilder::with_id("notify-sound", "Notification sound")
+                .checked(false)
+                .build(app)?;
             let menu = MenuBuilder::new(app)
                 .text("toggle", "Show / Hide Perch")
                 .text("reset", "Reset position")
+                .separator()
+                .item(&notify_toggle)
+                .item(&notify_sound)
                 .separator()
                 .text("codex-add", "Install / update Codex hooks…")
                 .text("codex-remove", "Remove Codex hooks…")
@@ -257,19 +270,40 @@ fn main() {
                         toggle(tray.app_handle())
                     }
                 })
-                .on_menu_event(|a, e| match e.id.as_ref() {
-                    "quit" => a.exit(0),
-                    "toggle" => toggle(a),
-                    "codex-add" => hooks::configure("codex", true),
-                    "codex-remove" => hooks::configure("codex", false),
-                    "claude-add" => hooks::configure("claude", true),
-                    "claude-remove" => hooks::configure("claude", false),
-                    "reset" => {
-                        if let Some(w) = a.get_webview_window("main") {
-                            let _ = w.eval("resetPosition()");
+                .on_menu_event({
+                    let state = notifier.clone();
+                    let toggle_item = notify_toggle.clone();
+                    let sound_item = notify_sound.clone();
+                    move |a, e| match e.id.as_ref() {
+                        "quit" => a.exit(0),
+                        "toggle" => toggle(a),
+                        "notify-toggle" => {
+                            let on = {
+                                let mut n = state.lock().unwrap();
+                                n.enabled = !n.enabled;
+                                n.enabled
+                            };
+                            let _ = toggle_item.set_checked(on);
                         }
+                        "notify-sound" => {
+                            let on = {
+                                let mut n = state.lock().unwrap();
+                                n.sound = !n.sound;
+                                n.sound
+                            };
+                            let _ = sound_item.set_checked(on);
+                        }
+                        "codex-add" => hooks::configure("codex", true),
+                        "codex-remove" => hooks::configure("codex", false),
+                        "claude-add" => hooks::configure("claude", true),
+                        "claude-remove" => hooks::configure("claude", false),
+                        "reset" => {
+                            if let Some(w) = a.get_webview_window("main") {
+                                let _ = w.eval("resetPosition()");
+                            }
+                        }
+                        _ => (),
                     }
-                    _ => (),
                 })
                 .build(app)?;
             // Keep account refreshes independent of session polling and the UI.
@@ -317,12 +351,58 @@ fn main() {
                     }
                 }
             });
+            let chat_hub = hub.clone();
             thread::spawn(move || {
-                chat::watch(|rows| {
-                    hub.lock().unwrap()[2] = rows;
+                chat::watch(move |rows| {
+                    chat_hub.lock().unwrap()[2] = rows;
                     true
                 })
             });
+            // Fresh-request toasts. Clicking one opens that request in Perch;
+            // a toast never submits a decision.
+            {
+                let notify_app = app.handle().clone();
+                let click_app = notify_app.clone();
+                let state = notifier.clone();
+                let _ = notify_app.notification().on_action(
+                    move |performed: &tauri_plugin_notification::ActionPerformed| {
+                        if performed.action_id() != "tap" {
+                            return;
+                        }
+                        let key = state.lock().unwrap().last_target.take();
+                        if let Some(w) = click_app.get_webview_window("main") {
+                            let _ = w.show();
+                            if let Some(key) = key {
+                                let _ = w.eval(format!(
+                                    "window.__perchOpenItem && window.__perchOpenItem({key:?})"
+                                ));
+                            }
+                        }
+                    },
+                );
+            }
+            {
+                let h = hub.clone();
+                let state = notifier.clone();
+                let app = app.handle().clone();
+                thread::spawn(move || loop {
+                    let toast = {
+                        let rows: Vec<Row> = h.lock().unwrap().iter().flatten().cloned().collect();
+                        state
+                            .lock()
+                            .unwrap()
+                            .update(&rows, chrono::Utc::now().timestamp_millis())
+                    };
+                    if let Some(t) = toast {
+                        let mut b = app.notification().builder().title(&t.title).body(&t.body);
+                        if state.lock().unwrap().sound {
+                            b = b.sound("default");
+                        }
+                        let _ = b.show();
+                    }
+                    thread::sleep(Duration::from_secs(1));
+                });
+            }
             Ok(())
         })
         .run(tauri::generate_context!())
