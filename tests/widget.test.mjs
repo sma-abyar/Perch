@@ -634,6 +634,32 @@ test('an unlinked hook only offers a session check and never guesses a terminal 
   }
 })
 
+test('pending queue counts each request, opens oldest first, and cycles only on Next', async () => {
+  const rows = [
+    {...run('a', 'review'), questions: [{call: 'a1', text: 'First?'}, {call: 'a2', text: 'Second?'}]},
+    {...run('b', 'review'), questions: [{call: 'b1', text: 'Third?'}]},
+    run('c'),
+  ]
+  const {ids, context} = await boot(rows)
+  await ids.stack.children[0].onclick()
+  assert.equal(ids.queue.hidden, false)
+  assert.equal(ids.qlabel.textContent, '3 pending · 1 of 3')
+  await ids.qnext.onclick()
+  assert.equal(ids.qlabel.textContent, '3 pending · 2 of 3')
+  await ids.qnext.onclick()
+  assert.equal(ids.qlabel.textContent, '3 pending · 3 of 3')
+  assert.equal(ids.caption.textContent, 'Thread b')
+  await ids.qnext.onclick()
+  assert.equal(ids.qlabel.textContent, '3 pending · 1 of 3')
+  assert.equal(ids.caption.textContent, 'Thread a')
+  // Removing one request from the source drops only that queue item and
+  // never steals focus from the item that is already open.
+  rows.splice(1, 1)
+  await context.tick()
+  assert.equal(ids.qlabel.textContent, '2 pending · 1 of 2')
+  assert.equal(ids.caption.textContent, 'Thread a')
+})
+
 test('changing one OpenCode form invalidates only that selection and its stale send button', async () => {
   const questions = ['a','b'].map(form => ({form, revision:1, text:'Pick', options:['Yes','No']}))
   const row = {...run('s','review'),agent:'OpenCode',questions}

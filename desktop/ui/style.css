@@ -195,6 +195,25 @@ svg {
 #meta span:last-child {
   flex: none;
 }
+#queue {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  margin: 2px 14px 0;
+}
+#queue button {
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid #ffffff20;
+  border-radius: 8px;
+  font-size: 11px;
+  color: #ffca7b;
+}
+#qlabel {
+  color: #ffca7b;
+  font-size: 11px;
+}
 #track {
   display: flex;
   gap: 2px;

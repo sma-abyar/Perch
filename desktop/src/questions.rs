@@ -2,7 +2,7 @@ use serde_json::Value;
 
 #[derive(Default, Clone, serde::Serialize)]
 pub(crate) struct Question {
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) call: String,
     #[serde(skip)]
     approval_id: Option<String>,

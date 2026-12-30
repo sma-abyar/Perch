@@ -246,6 +246,46 @@ function trackArrivals(next) {
   arrivals.clear()
   pending.forEach((id) => arrivals.add(id))
 }
+// Pending-request queue: one item per request (a multi-field form is one
+// request; two requests in one session are two items), oldest first. The
+// first-seen time is only an observing clock until a source time exists.
+const pendingSince = new Map()
+const groupEls = new Map()
+let openItem = ''
+const itemKey = (r, fields) =>
+  [r.agent, r.id, fields[0].call || fields[0].form || fields[0].text || ''].join('\0')
+function pendingItems() {
+  const now = Date.now(), seen = new Set(), items = []
+  for (const r of rows.filter(x => x.state === 'review'))
+    for (const fields of groups(r)) {
+      const key = itemKey(r, fields)
+      if (!pendingSince.has(key)) pendingSince.set(key, now)
+      seen.add(key)
+      items.push({ row: r, key })
+    }
+  for (const key of pendingSince.keys())
+    if (!seen.has(key)) pendingSince.delete(key)
+  return items.sort((a, b) =>
+    pendingSince.get(a.key) - pendingSince.get(b.key) || a.key.localeCompare(b.key))
+}
+function drawQueue() {
+  const list = pendingItems()
+  $('queue').hidden = !list.length
+  if (!list.length) return
+  const i = list.findIndex(it => it.key === openItem)
+  $('qlabel').textContent =
+    list.length + ' pending' + (i >= 0 ? ' · ' + (i + 1) + ' of ' + list.length : '')
+}
+async function stepQueue() {
+  const list = pendingItems()
+  if (!list.length || busy) return
+  const i = list.findIndex(it => it.key === openItem)
+  const item = list[(i + 1) % list.length]
+  openItem = item.key
+  await refresh(item.row.id)
+  const el = groupEls.get(item.key)
+  if (el?.offsetTop) $('rows').scrollTop = Math.max(0, el.offsetTop - 8)
+}
 function drawStack() {
   const active = rows.filter(isLive)
   const items = active.length
@@ -281,6 +321,7 @@ function drawStack() {
         if (busy || expanded) return
         const target = rows.find(item => item.id === btn.dataset.session)
         selected = question(target) ? target.id : ''
+        openItem = pendingItems().find(it => it.row.id === target?.id)?.key || ''
         return toggle()
       }
     }
@@ -395,6 +436,7 @@ function drawReply(sel, box) {
   bar.hidden = !openCode && !codex && !claude
   bar.classList.toggle('handoff', codex || claude)
   bar.replaceChildren()
+  groupEls.clear()
   const rtl = /^[^\p{L}]*[\u0600-\u06ff]/u.test(question(sel) || '')
   if (openCode || claude) {
     const app = claude ? 'Claude' : 'OpenCode'
@@ -423,8 +465,11 @@ function drawReply(sel, box) {
     if (bar.hidden) box.append(node('div',
       (reviewKind(sel) ? 'Review in ' : 'Answer in ') + sel.agent + (sel.unlinked ? '' : ' terminal'), 'reply-note'))
     const forms = groups(sel)
-    for (const fields of forms)
+    for (const fields of forms) {
+      const at = box.children.length
       drawQuestion(sel, fields, box, forms.length > 1 ? box : bar, openCode)
+      if (box.children[at]) groupEls.set(itemKey(sel, fields), box.children[at])
+    }
   }
   if (codex) {
     const label = question(sel) && !reviewKind(sel)
@@ -480,6 +525,11 @@ function draw() {
     ),
     node('span', sel ? statusText(sel) : 'Last two hours'),
   )
+  if (sel?.state === 'review') {
+    const mine = pendingItems().filter(it => it.row.id === sel.id)
+    if (mine.length && !mine.some(it => it.key === openItem)) openItem = mine[0].key
+  }
+  drawQueue()
   const plan = sel?.steps || []
   const track = $('track')
   track.hidden = plan.length === 0
@@ -563,7 +613,10 @@ function draw() {
         node('time', rowLabel(r)),
         icon(r.state, r.state === 'review' ? '#ffbf70' : '#aaa', 13),
       )
-      btn.onclick = () => refresh(r.id)
+      btn.onclick = () => {
+        openItem = pendingItems().find(it => it.row.id === r.id)?.key || ''
+        return refresh(r.id)
+      }
       box.append(btn)
     }
   if (!box.children.length)
@@ -591,7 +644,8 @@ function draw() {
   }
   return {
     width: 348,
-    height: (plan.length ? 129 : 117) + content + ($('reply').hidden ? 0 : 36),
+    height: (plan.length ? 129 : 117) + content + ($('reply').hidden ? 0 : 36) +
+      ($('queue').hidden ? 0 : 30),
   }
 }
 // The text stays at its final size while the shell unfolds from the pinned edge.
@@ -908,15 +962,18 @@ stack.onpointerup = stack.onpointercancel = () => {
   startPoint = null
 }
 $('toggle').onclick = () => toggle()
+$('qnext').onclick = () => stepQueue()
 $('collapse').onclick = () => toggle(false)
 $('mini').onclick = () => toggle(true)
 $('quiet').onclick = () => invoke('hide')
 $('back').onclick = () => {
   if (!selected) activeOnly = !activeOnly
+  openItem = ''
   refresh('')
 }
 window.onkeydown = (e) => {
   if (e.key === 'Escape' && expanded) selected ? refresh('') : toggle()
+  else if (expanded && e.key === 'ArrowRight' && pendingItems().length) stepQueue()
 }
 window.resetPosition = async () => {
   await resize({ width, height }, 'reset')
