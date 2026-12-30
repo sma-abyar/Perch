@@ -714,7 +714,7 @@ test('project colors differ by full path, cycle on dot click, and hide globally'
 })
 
 test('recently finished sessions keep a green tick in the strip for a few minutes', async () => {
-  const done = {...run('done1', 'done'), start: Date.now() - 120000, at: Date.now() - 60000}
+  const done = {...run('done1', 'done'), dir: 'C:\\work\\Perch', start: Date.now() - 120000, at: Date.now() - 60000}
   const old = {...run('old1', 'done'), start: Date.now() - 300000, at: Date.now() - 200000}
   const rows = [run('live'), done, old]
   const {ids, context} = await boot(rows)
@@ -723,6 +723,8 @@ test('recently finished sessions keep a green tick in the strip for a few minute
   assert.equal(ring.children.length, 2)
   assert.equal(ring.children[1].textContent, '✓')
   assert.equal(ring.children[1].className, 'done-tick')
+  assert.ok(ring.children[1].style.color.length > 0)
+  assert.notEqual(ring.children[1].style.color, '#4ade80')
   // Once the finish is older than the TTL the tile leaves the strip on its own.
   done.at -= 200000
   await context.tick()

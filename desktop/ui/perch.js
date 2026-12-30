@@ -414,7 +414,9 @@ function drawStack() {
     const ringEl = btn.children[0]
     if (r.state === 'done' && !ringEl.dataset.tick) {
       ringEl.dataset.tick = '1'
-      ringEl.append(node('span', '✓', 'done-tick'))
+      const tick = node('span', '✓', 'done-tick')
+      tick.style.color = projColor(r) || '#4ade80'
+      ringEl.append(tick)
     } else if (r.state !== 'done' && ringEl.dataset.tick) {
       delete ringEl.dataset.tick
       ringEl.lastChild?.remove()

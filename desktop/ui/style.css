@@ -425,7 +425,6 @@ main:not(.top, .right, .bottom, .left) #stack:has(> .tile:only-child) {
   right: -1px;
   bottom: -2px;
   background: transparent;
-  color: #4ade80;
   font-size: 9px;
   font-weight: 700;
   line-height: 1;
