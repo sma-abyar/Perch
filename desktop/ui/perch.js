@@ -347,6 +347,12 @@ function waitLabel(item) {
   const text = mins < 1 ? '<1m' : mins < 60 ? mins + 'm' : Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm'
   return (item.fields[0].since ? '' : '≥') + text
 }
+function setTimer(r) {
+  if (!r) return
+  const t = $('timer'), v = timerText(r)
+  t.textContent = v
+  t.setAttribute('aria-label', r.state === 'review' ? 'Waiting ' + v : v)
+}
 function timerText(r) {
   if (r?.state === 'review') {
     const items = pendingItems().filter(it => it.row.id === r.id)
@@ -578,9 +584,9 @@ function draw() {
   $('caption').dir = 'auto'
   $('caption').title = sel ? description(sel) : $('caption').textContent
   drawUsage(sel)
-  $('timer').textContent = sel
-    ? timerText(sel)
-    : $('usage').children.length
+  if (sel) setTimer(sel)
+  else
+    $('timer').textContent = $('usage').children.length
       ? ''
       : list.length + (list.length === 1 ? ' session' : ' sessions')
   $('arrow').replaceChildren(icon('down', '#aaa', 13))
@@ -1085,7 +1091,7 @@ async function poll() {
       })
       return
     }
-    if (selected) $('timer').textContent = timerText(current())
+    if (selected) setTimer(current())
     drawUsage(current())
     if (!selected) {
       const count = visible().length

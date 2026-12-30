@@ -469,7 +469,7 @@ main:not(.top, .right, .bottom, .left) #stack:has(> .tile:only-child) {
   user-select: text;
   overflow-wrap: anywhere;
   text-align: start;
-  line-height: 1.55;
+  line-height: 1.9;
 }
 .prompt {
   font-weight: 600;
