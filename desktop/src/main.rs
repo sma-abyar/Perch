@@ -72,6 +72,12 @@ fn hide(window: tauri::WebviewWindow) {
     let _ = window.hide();
 }
 type GoUsage = Arc<Mutex<Vec<Quota>>>;
+// A failed refresh keeps the last readings until they reset; the meter
+// tooltip still shows when they were checked. Dropping them after a fixed
+// timeout made the meter vanish during outages.
+fn quota_current(reset_secs: i64, now_ms: i64) -> bool {
+    reset_secs * 1000 > now_ms
+}
 #[derive(serde::Serialize)]
 struct Snapshot {
     rows: Vec<Row>,
@@ -421,7 +427,10 @@ fn main() {
                     *usage.lock().unwrap() = readings;
                 } else {
                     let now = chrono::Utc::now().timestamp_millis();
-                    usage.lock().unwrap().retain(|q| now - q.observed < 300_000);
+                    usage
+                        .lock()
+                        .unwrap()
+                        .retain(|q| quota_current(q.reset, now));
                 }
                 thread::sleep(Duration::from_secs(60));
             });
@@ -566,6 +575,11 @@ fn codex_links_only_target_the_pending_desktop_thread() {
     assert_eq!(codex_review_link(std::slice::from_ref(&row), &row.id), None);
 }
 
+#[test]
+fn quota_stays_until_its_reset_not_a_fixed_timeout() {
+    assert!(quota_current(2000, 1_999_999));
+    assert!(!quota_current(2000, 2_000_000));
+}
 #[test]
 fn desktop_version_matches_tauri_metadata() {
     let config: serde_json::Value =

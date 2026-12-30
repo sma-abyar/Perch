@@ -36,7 +36,7 @@ The installer merges command handlers into `$CODEX_HOME/hooks.json` and `$CLAUDE
 
 ## Usage and limits
 
-The header shows one ring per service. The upper arc shows the percentage of the five-hour allowance remaining, the lower arc shows the weekly percentage remaining. One available window fills the whole ring. Codex readings come from recent local sessions. OpenCode Go readings come from the default signed-in workspace through the CLI’s /api/experimental/usage/limits endpoint once per minute, even with no recent chat. A failed refresh keeps readings for at most five minutes. Hover over a ring for the reset and observation times. Expired readings are hidden. Unsupported sources have no estimated quota. A reported quota failure is marked **Limit reached**, and the session detail includes recent blocked attempts when available in the log tail. No message is automatically retried.
+The header shows one ring per service. The upper arc shows the percentage of the five-hour allowance remaining, the lower arc shows the weekly percentage remaining. One available window fills the whole ring. Codex readings come from recent local sessions. OpenCode Go readings come from the default signed-in workspace through the CLI’s /api/experimental/usage/limits endpoint once per minute, even with no recent chat. A failed refresh keeps the last readings until they reset (hover a ring to see when they were checked). Expired readings are hidden. Unsupported sources have no estimated quota. A reported quota failure is marked **Limit reached**, and the session detail includes recent blocked attempts when available in the log tail. No message is automatically retried.
 
 ## What the widget can see
 
